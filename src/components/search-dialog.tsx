@@ -14,6 +14,7 @@ import {
 } from "fumadocs-ui/components/dialog/search";
 import type { SharedProps } from "fumadocs-ui/contexts/search";
 import { useStaticSearch } from "fumadocs-core/search/client";
+import { filterChipClass } from "@/components/filter-bar";
 
 export interface SearchFilterOption {
   label: string;
@@ -83,11 +84,7 @@ export function ScopedSearchDialog({
                       key={option.value}
                       type="button"
                       onClick={() => setTag(option.value)}
-                      className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
-                        active
-                          ? "bg-fd-primary text-fd-primary-foreground"
-                          : "border border-fd-border bg-fd-background text-fd-muted-foreground hover:text-fd-foreground"
-                      }`}
+                      className={filterChipClass(active)}
                     >
                       {option.label}
                     </button>
