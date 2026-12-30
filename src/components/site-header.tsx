@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu, Search, Shield } from "lucide-react";
+import { Menu, Search } from "lucide-react";
 import { useSearchContext } from "fumadocs-ui/contexts/search";
 import { ThemeSwitch } from "fumadocs-ui/layouts/shared/slots/theme-switch";
 import { SidebarTrigger } from "fumadocs-ui/layouts/docs/slots/sidebar";
+import { BrandLogo } from "@/components/brand-logo";
 import { SITE_CONFIG } from "@/lib/constants";
 
 interface SiteHeaderProps {
@@ -49,11 +50,10 @@ export function SiteHeader({
 
           <Link
             href="/"
-            aria-label={SITE_CONFIG.title}
-            className="inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold tracking-tight text-fd-foreground sm:gap-2"
+            aria-label={`${SITE_CONFIG.title} home`}
+            className="inline-flex shrink-0 items-center text-fd-foreground transition hover:opacity-90"
           >
-            <Shield className="h-4 w-4 text-fd-primary" />
-            <span className="hidden sm:inline">{SITE_CONFIG.title}</span>
+            <BrandLogo size={24} />
           </Link>
 
           <nav aria-label="Main navigation" className="flex items-center gap-0.5 sm:gap-1">

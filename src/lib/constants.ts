@@ -132,7 +132,7 @@ export const MITRE_TACTICS: MitreTacticInfo[] = [
 ];
 
 export const SITE_CONFIG = {
-  title: "benz121",
+  title: "LethalDFIR",
   tagline: "DFIR Notes, MITRE ATT&CK Artifacts & Security Write-ups",
   description:
     "Practical cybersecurity documentation and investigation blog covering Windows Event Logs, MITRE ATT&CK forensic artifacts, pentesting, and cloud security.",
