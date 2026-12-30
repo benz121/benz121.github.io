@@ -198,11 +198,28 @@ function checkProse(fileRel: string, body: string, bodyStartLine: number, validR
     }
     if (inFence) continue;
 
-    // Check internal links [text](/docs/...) or [text](/blog/...)
-    const linkRe = /\]\((\/(?:docs|blog)[^)#\s]*)(?:#[^)\s]*)?\)/g;
+    // Check internal links: forbid relative links and validate absolute /docs and /blog paths
+    const linkRe = /\]\(([^)#\s]+)(?:#[^)\s]*)?\)/g;
     let m: RegExpExecArray | null;
     while ((m = linkRe.exec(rawLine)) !== null) {
-      const target = m[1].replace(/\/$/, "") || "/";
+      const rawTarget = m[1].trim();
+      if (
+        rawTarget.startsWith("http://") ||
+        rawTarget.startsWith("https://") ||
+        rawTarget.startsWith("mailto:") ||
+        rawTarget.startsWith("#")
+      ) {
+        continue;
+      }
+      if (!rawTarget.startsWith("/docs") && !rawTarget.startsWith("/blog") && rawTarget !== "/") {
+        issues.push({
+          file: fileRel,
+          line: lineNo,
+          message: `Relative internal link forbidden: "${rawTarget}". Use an absolute path like /docs/... or /blog/...`,
+        });
+        continue;
+      }
+      const target = rawTarget.replace(/\/$/, "") || "/";
       if (!validRoutes.has(target)) {
         issues.push({
           file: fileRel,
