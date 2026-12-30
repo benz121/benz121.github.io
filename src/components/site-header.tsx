@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu, Search } from "lucide-react";
+import { PanelLeft, Search } from "lucide-react";
 import { useSearchContext } from "fumadocs-ui/contexts/search";
 import { ThemeSwitch } from "fumadocs-ui/layouts/shared/slots/theme-switch";
 import { SidebarTrigger } from "fumadocs-ui/layouts/docs/slots/sidebar";
@@ -38,16 +38,7 @@ export function SiteHeader({
       } h-14 w-full border-b border-fd-border bg-fd-background/95 backdrop-blur supports-[backdrop-filter]:bg-fd-background/80`}
     >
       <div className="mx-auto flex h-full w-full max-w-7xl items-center justify-between gap-2 px-2.5 sm:px-4">
-        <div className="flex min-w-0 items-center gap-1.5 sm:gap-5">
-          {showDocsSidebarToggle && (
-            <SidebarTrigger
-              aria-label="Toggle docs navigation"
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-fd-border text-fd-muted-foreground transition hover:bg-fd-accent hover:text-fd-foreground md:hidden"
-            >
-              <Menu className="h-4 w-4" />
-            </SidebarTrigger>
-          )}
-
+        <div className="flex min-w-0 items-center gap-2 sm:gap-5">
           <Link
             href="/"
             aria-label={`${SITE_CONFIG.title} home`}
@@ -93,6 +84,14 @@ export function SiteHeader({
             </button>
           )}
           <ThemeSwitch mode="light-dark" />
+          {showDocsSidebarToggle && (
+            <SidebarTrigger
+              aria-label="Toggle docs sidebar"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-fd-border bg-fd-card text-fd-muted-foreground transition hover:bg-fd-accent hover:text-fd-foreground md:hidden"
+            >
+              <PanelLeft className="h-4 w-4" />
+            </SidebarTrigger>
+          )}
         </div>
       </div>
     </header>
