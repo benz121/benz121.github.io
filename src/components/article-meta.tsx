@@ -38,6 +38,7 @@ interface ArticleMetaProps {
   updated?: string;
   readingTime?: string;
   author?: string;
+  variant?: "card" | "inline";
 }
 
 export function ArticleMeta({
@@ -51,9 +52,15 @@ export function ArticleMeta({
   updated,
   readingTime,
   author,
+  variant = "card",
 }: ArticleMetaProps) {
+  const containerClass =
+    variant === "inline"
+      ? "mt-4 flex flex-col gap-2.5 text-sm"
+      : "mb-6 flex flex-col gap-3 rounded-xl border border-fd-border bg-fd-card/60 p-4 text-sm";
+
   return (
-    <div className="mb-6 flex flex-col gap-3 rounded-xl border border-fd-border bg-fd-card/60 p-4 text-sm">
+    <div className={containerClass}>
       <div className="flex flex-wrap items-center gap-2">
         {os.map((item) => (
           <OsBadge key={item} os={item} />
@@ -110,7 +117,7 @@ export function ArticleMeta({
       )}
 
       {tags.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Tag className="h-3 w-3 text-fd-muted-foreground" aria-hidden="true" />
           {tags.map((tag) => (
             <span

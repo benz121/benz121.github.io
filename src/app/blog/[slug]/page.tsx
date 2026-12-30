@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-import { getMDXComponents } from "@/components/mdx-components";
 import { blogSource } from "@/lib/source";
 import { ArticleMeta } from "@/components/article-meta";
+import { getMDXComponents } from "@/components/mdx-components";
 
 export default async function BlogPostPage(props: {
   params: Promise<{ slug: string }>;
@@ -15,8 +15,8 @@ export default async function BlogPostPage(props: {
   const MDX = page.data.body;
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 py-10 sm:py-12">
-      <div className="mb-6">
+    <main className="mx-auto w-full max-w-3xl px-4 py-8 sm:py-10">
+      <div className="mb-5">
         <Link
           href="/blog"
           className="inline-flex items-center gap-1.5 text-sm font-medium text-fd-muted-foreground transition hover:text-fd-foreground"
@@ -27,25 +27,21 @@ export default async function BlogPostPage(props: {
       </div>
 
       <article>
-        <header className="mb-6">
+        <header className="mb-8 border-b border-fd-border pb-6">
           <h1 className="text-3xl font-bold tracking-tight text-fd-foreground sm:text-4xl">
             {page.data.title}
           </h1>
-          {page.data.description && (
-            <p className="mt-3 text-base leading-relaxed text-fd-muted-foreground">
-              {page.data.description}
-            </p>
-          )}
-        </header>
 
-        <ArticleMeta
-          os={page.data.os}
-          tags={page.data.tags}
-          category={page.data.category}
-          date={page.data.date}
-          readingTime={page.data.readingTime}
-          author={page.data.author ?? "Uday"}
-        />
+          <ArticleMeta
+            variant="inline"
+            os={page.data.os}
+            tags={page.data.tags}
+            category={page.data.category}
+            date={page.data.date}
+            readingTime={page.data.readingTime}
+            author={page.data.author ?? "Uday"}
+          />
+        </header>
 
         <div className="prose prose-fd max-w-none">
           <MDX components={getMDXComponents()} />
@@ -58,7 +54,7 @@ export default async function BlogPostPage(props: {
           className="inline-flex items-center gap-1.5 text-sm font-medium text-fd-primary hover:underline"
         >
           <ArrowLeft className="h-4 w-4" />
-          Browse more investigations
+          Browse more posts
         </Link>
       </div>
     </main>
