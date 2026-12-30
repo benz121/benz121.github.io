@@ -2,6 +2,45 @@
 @import "fumadocs-ui/css/neutral.css";
 @import "fumadocs-ui/css/preset.css";
 
+/* LethalDFIR brand tokens (matching D:\ai_projests\site) */
+:root {
+  --color-fd-background: #F6F6F8;
+  --color-fd-foreground: #0B0B0F;
+  --color-fd-muted: #F1F1F5;
+  --color-fd-muted-foreground: #5C5C68;
+  --color-fd-popover: #FFFFFF;
+  --color-fd-popover-foreground: #0B0B0F;
+  --color-fd-card: #FFFFFF;
+  --color-fd-card-foreground: #0B0B0F;
+  --color-fd-border: #E3E3EA;
+  --color-fd-primary: #E5483A;
+  --color-fd-primary-foreground: #FFFFFF;
+  --color-fd-secondary: #F1F1F5;
+  --color-fd-secondary-foreground: #0B0B0F;
+  --color-fd-accent: #FDEDEA;
+  --color-fd-accent-foreground: #0B0B0F;
+  --color-fd-ring: #E5483A;
+}
+
+.dark {
+  --color-fd-background: #050507;
+  --color-fd-foreground: #F4F4F5;
+  --color-fd-muted: #15151B;
+  --color-fd-muted-foreground: #A0A0AA;
+  --color-fd-popover: #0E0E12;
+  --color-fd-popover-foreground: #F4F4F5;
+  --color-fd-card: #0E0E12;
+  --color-fd-card-foreground: #F4F4F5;
+  --color-fd-border: #1F1F26;
+  --color-fd-primary: #FF6B57;
+  --color-fd-primary-foreground: #0B0B0F;
+  --color-fd-secondary: #15151B;
+  --color-fd-secondary-foreground: #F4F4F5;
+  --color-fd-accent: #170C0A;
+  --color-fd-accent-foreground: #F4F4F5;
+  --color-fd-ring: #FF6B57;
+}
+
 @layer base {
   html {
     scroll-behavior: smooth;
@@ -9,6 +48,11 @@
 
   body {
     @apply bg-fd-background text-fd-foreground antialiased overflow-x-clip;
+  }
+
+  ::selection {
+    background: var(--color-fd-primary);
+    color: var(--color-fd-primary-foreground);
   }
 
   .prose table {
@@ -21,6 +65,18 @@
   .prose pre {
     max-width: 100%;
     overflow-x: auto;
+  }
+}
+
+/* Tighten Fumadocs default DocsPage vertical spacing */
+#nd-page {
+  padding-top: 1.25rem;
+  gap: 0.75rem;
+}
+
+@media (min-width: 768px) {
+  #nd-page {
+    padding-top: 1.5rem;
   }
 }
 

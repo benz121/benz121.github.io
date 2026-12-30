@@ -35,7 +35,7 @@ export default async function DocPage(props: {
   return (
     <DocsPage toc={page.data.toc} full={isDocsRoot ? true : page.data.full}>
       <DocsTitle>{page.data.title}</DocsTitle>
-      <DocsDescription>{page.data.description}</DocsDescription>
+      <DocsDescription className="mb-0">{page.data.description}</DocsDescription>
 
       {!isDocsRoot && (
         <ArticleMeta
