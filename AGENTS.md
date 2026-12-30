@@ -75,6 +75,7 @@ benz121.github.io/
 4. **Blog Categories**: Allowed values:
    - `Forensics`, `Event Logs`, `Pentesting`, `Cloud Security`, `Cloud Architecture`, `Cloud Investigation`.
 5. **No Secrets or Real Customer Data**: Use sanitized lab hostnames (`WS-LAB01`, `DC01.corp.local`), RFC 5737/1918 IPs, and placeholder user accounts (`alice`, `svc_backup`).
+6. **Absolute Internal Links Only**: Write internal Markdown links as root-relative absolute paths (`/docs/...`, `/blog/...`), never relative slugs like `page` or `./page`. Enforced automatically by `bun run audit:content` locally and in CI.
 
 ## 3. Content Frontmatter Schemas
 
