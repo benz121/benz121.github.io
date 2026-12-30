@@ -12,6 +12,7 @@ interface SiteHeaderProps {
   showSearch?: boolean;
   searchLabel?: string;
   showDocsSidebarToggle?: boolean;
+  fixed?: boolean;
 }
 
 const NAV_ITEMS = [
@@ -24,14 +25,19 @@ export function SiteHeader({
   showSearch = false,
   searchLabel = "Search",
   showDocsSidebarToggle = false,
+  fixed = false,
 }: SiteHeaderProps) {
   const pathname = usePathname() || "/";
   const { setOpenSearch } = useSearchContext();
 
   return (
-    <header className="sticky top-0 z-40 h-14 w-full border-b border-fd-border bg-fd-background/95 backdrop-blur supports-[backdrop-filter]:bg-fd-background/80">
-      <div className="mx-auto flex h-full w-full max-w-7xl items-center justify-between gap-2 px-3 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2 sm:gap-5">
+    <header
+      className={`${
+        fixed ? "fixed inset-x-0 top-0 z-50" : "sticky top-0 z-40"
+      } h-14 w-full border-b border-fd-border bg-fd-background/95 backdrop-blur supports-[backdrop-filter]:bg-fd-background/80`}
+    >
+      <div className="mx-auto flex h-full w-full max-w-7xl items-center justify-between gap-2 px-2.5 sm:px-4">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-5">
           {showDocsSidebarToggle && (
             <SidebarTrigger
               aria-label="Toggle docs navigation"
@@ -43,10 +49,11 @@ export function SiteHeader({
 
           <Link
             href="/"
+            aria-label={SITE_CONFIG.title}
             className="inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold tracking-tight text-fd-foreground sm:gap-2"
           >
             <Shield className="h-4 w-4 text-fd-primary" />
-            <span>{SITE_CONFIG.title}</span>
+            <span className="hidden sm:inline">{SITE_CONFIG.title}</span>
           </Link>
 
           <nav aria-label="Main navigation" className="flex items-center gap-0.5 sm:gap-1">
@@ -57,7 +64,7 @@ export function SiteHeader({
                   key={item.href}
                   href={item.href}
                   aria-current={active ? "page" : undefined}
-                  className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition sm:text-sm ${
+                  className={`whitespace-nowrap rounded-md px-2 py-1.5 text-xs font-medium transition sm:px-2.5 sm:text-sm ${
                     active
                       ? "bg-fd-secondary text-fd-foreground"
                       : "text-fd-muted-foreground hover:bg-fd-accent/70 hover:text-fd-foreground"
