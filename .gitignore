@@ -1,8 +1,26 @@
-*.gem
-.bundle
-.ruby-version
-_site
-.jekyll-cache
-.sass-cache
-Gemfile.lock
-node_modules
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# next.js
+/.next/
+/out/
+/build
+
+# fumadocs generated
+/.source/
+
+# misc
+.DS_Store
+*.pem
+*.log
+.env*.local
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+
+# disallow npm/yarn/pnpm lockfiles (project uses Bun)
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
