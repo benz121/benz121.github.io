@@ -9,6 +9,7 @@ import { SiteHeader } from "@/components/site-header";
 function DocsHeader() {
   return (
     <SiteHeader
+      fixed
       showSearch
       searchLabel="Search docs"
       showDocsSidebarToggle
@@ -24,7 +25,7 @@ interface DocsLayoutShellProps {
 export function DocsLayoutShell({ tree, children }: DocsLayoutShellProps) {
   return (
     <DocsSearchProvider>
-      <div className="[--fd-header-height:3.5rem]">
+      <div className="pt-14 [--fd-banner-height:3.5rem] [--fd-header-height:0px]">
         <DocsLayout
           tree={tree}
           links={[]}
