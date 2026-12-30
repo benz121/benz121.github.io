@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowUpDown, Calendar, Clock, RotateCcw, Sparkles, X } from "lucide-react";
+import { Calendar, Clock, RotateCcw, Sparkles } from "lucide-react";
 import { OS_LABELS, type OsTag } from "@/lib/constants";
 import { OsBadge } from "@/components/article-meta";
+import { FilterBar, type FilterGroupConfig } from "@/components/filter-bar";
 
 export interface BlogListItem {
   url: string;
@@ -49,23 +50,29 @@ export function BlogExplorer({ posts }: BlogExplorerProps) {
     for (const post of posts) {
       counts.set(post.category, (counts.get(post.category) ?? 0) + 1);
     }
-    return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    return [...counts.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([value, count]) => ({ value, label: value, count }));
   }, [posts]);
 
   const availableOs = useMemo(() => {
-    const set = new Set<string>();
+    const counts = new Map<string, number>();
     for (const post of posts) {
-      for (const os of post.os) set.add(os);
+      for (const os of post.os) counts.set(os, (counts.get(os) ?? 0) + 1);
     }
-    return [...set].sort((a, b) => a.localeCompare(b));
+    return [...counts.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([value, count]) => ({ value, label: OS_LABELS[value as OsTag] ?? value, count }));
   }, [posts]);
 
   const availableTags = useMemo(() => {
-    const set = new Set<string>();
+    const counts = new Map<string, number>();
     for (const post of posts) {
-      for (const tag of post.tags) set.add(tag);
+      for (const tag of post.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
     }
-    return [...set].sort((a, b) => a.localeCompare(b));
+    return [...counts.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([value, count]) => ({ value, label: value, count }));
   }, [posts]);
 
   const filtered = useMemo(() => {
@@ -91,9 +98,6 @@ export function BlogExplorer({ posts }: BlogExplorerProps) {
     });
   }, [posts, selectedCategory, selectedOs, selectedTag, sortBy]);
 
-  const hasFilters =
-    selectedCategory !== "all" || selectedOs !== "all" || selectedTag !== "all";
-
   function resetFilters() {
     setSelectedCategory("all");
     setSelectedOs("all");
@@ -101,115 +105,55 @@ export function BlogExplorer({ posts }: BlogExplorerProps) {
     setSortBy("newest");
   }
 
+  const filterGroups: FilterGroupConfig[] = [
+    {
+      id: "category",
+      label: "Category",
+      value: selectedCategory,
+      allLabel: "All categories",
+      options: availableCategories,
+      onChange: setSelectedCategory,
+    },
+    {
+      id: "os",
+      label: "OS",
+      value: selectedOs,
+      allLabel: "All OS",
+      options: availableOs,
+      onChange: setSelectedOs,
+    },
+    {
+      id: "tag",
+      label: "Tag",
+      value: selectedTag,
+      allLabel: "All tags",
+      options: availableTags,
+      onChange: setSelectedTag,
+    },
+    {
+      id: "sort",
+      label: "Sort",
+      value: sortBy,
+      allLabel: "Newest",
+      kind: "sort",
+      options: [
+        { value: "newest", label: "Newest" },
+        { value: "oldest", label: "Oldest" },
+        { value: "title", label: "Title A-Z" },
+        { value: "shortest", label: "Shortest" },
+      ],
+      onChange: (v) => setSortBy(v as SortKey),
+    },
+  ];
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          <select
-            value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
-            aria-label="Filter by category"
-            className="h-9 rounded-lg border border-fd-border bg-fd-card px-2.5 text-xs font-medium text-fd-foreground focus:border-fd-primary focus:outline-none sm:text-sm"
-          >
-            <option value="all">All categories</option>
-            {availableCategories.map(([category, count]) => (
-              <option key={category} value={category}>
-                {category} ({count})
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={selectedOs}
-            onChange={(e) => setSelectedOs(e.target.value)}
-            aria-label="Filter by operating system"
-            className="h-9 rounded-lg border border-fd-border bg-fd-card px-2.5 text-xs font-medium text-fd-foreground focus:border-fd-primary focus:outline-none sm:text-sm"
-          >
-            <option value="all">All OS</option>
-            {availableOs.map((osKey) => (
-              <option key={osKey} value={osKey}>
-                {OS_LABELS[osKey as OsTag] ?? osKey}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={selectedTag}
-            onChange={(e) => setSelectedTag(e.target.value)}
-            aria-label="Filter by tag"
-            className="h-9 rounded-lg border border-fd-border bg-fd-card px-2.5 text-xs font-medium text-fd-foreground focus:border-fd-primary focus:outline-none sm:text-sm"
-          >
-            <option value="all">All tags</option>
-            {availableTags.map((tag) => (
-              <option key={tag} value={tag}>
-                {tag}
-              </option>
-            ))}
-          </select>
-
-          <label className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-fd-border bg-fd-card px-2.5 text-xs text-fd-muted-foreground sm:text-sm">
-            <ArrowUpDown className="h-3.5 w-3.5 shrink-0" />
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortKey)}
-              aria-label="Sort blog posts"
-              className="w-full bg-transparent text-xs font-medium text-fd-foreground focus:outline-none sm:w-auto sm:text-sm"
-            >
-              <option value="newest">Newest</option>
-              <option value="oldest">Oldest</option>
-              <option value="title">Title A-Z</option>
-              <option value="shortest">Shortest</option>
-            </select>
-          </label>
-        </div>
-
-        <span className="text-xs text-fd-muted-foreground sm:shrink-0">
-          {filtered.length} {filtered.length === 1 ? "post" : "posts"}
-        </span>
-      </div>
-
-      {hasFilters && (
-        <div className="flex flex-wrap items-center gap-2">
-          {selectedCategory !== "all" && (
-            <button
-              type="button"
-              onClick={() => setSelectedCategory("all")}
-              className="inline-flex items-center gap-1 rounded-full border border-fd-border bg-fd-secondary px-2.5 py-0.5 text-xs font-medium text-fd-foreground hover:bg-fd-accent"
-            >
-              {selectedCategory}
-              <X className="h-3 w-3" />
-            </button>
-          )}
-          {selectedOs !== "all" && (
-            <button
-              type="button"
-              onClick={() => setSelectedOs("all")}
-              className="inline-flex items-center gap-1 rounded-full border border-fd-border bg-fd-secondary px-2.5 py-0.5 text-xs font-medium text-fd-foreground hover:bg-fd-accent"
-            >
-              {OS_LABELS[selectedOs as OsTag] ?? selectedOs}
-              <X className="h-3 w-3" />
-            </button>
-          )}
-          {selectedTag !== "all" && (
-            <button
-              type="button"
-              onClick={() => setSelectedTag("all")}
-              className="inline-flex items-center gap-1 rounded-full border border-fd-border bg-fd-secondary px-2.5 py-0.5 text-xs font-medium text-fd-foreground hover:bg-fd-accent"
-            >
-              {selectedTag}
-              <X className="h-3 w-3" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="inline-flex items-center gap-1 text-xs font-medium text-fd-muted-foreground hover:text-fd-foreground"
-          >
-            <RotateCcw className="h-3 w-3" />
-            Clear all
-          </button>
-        </div>
-      )}
+      <FilterBar
+        groups={filterGroups}
+        resultCount={filtered.length}
+        resultLabel="post"
+        onReset={resetFilters}
+      />
 
       {filtered.length === 0 ? (
         <div className="rounded-xl border border-dashed border-fd-border bg-fd-card/40 px-6 py-12 text-center">
@@ -239,7 +183,7 @@ export function BlogExplorer({ posts }: BlogExplorerProps) {
                   <OsBadge key={os} os={os} />
                 ))}
                 {post.featured && (
-                  <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                  <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-fd-primary">
                     <Sparkles className="h-3 w-3" />
                     Featured
                   </span>

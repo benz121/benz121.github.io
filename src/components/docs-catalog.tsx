@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { BookOpen, RotateCcw, Shield, X } from "lucide-react";
+import { BookOpen, RotateCcw, Shield } from "lucide-react";
 import { OS_LABELS, type OsTag } from "@/lib/constants";
 import { OsBadge } from "@/components/article-meta";
+import { FilterBar, type FilterGroupConfig } from "@/components/filter-bar";
 
 export interface DocCatalogItem {
   url: string;
@@ -34,28 +35,48 @@ export function DocsCatalog({ items }: DocsCatalogProps) {
     if (tagParam) setSelectedTag(tagParam);
   }, []);
 
-  const tactics = useMemo(() => {
-    const set = new Set<string>();
+  const sectionOptions = useMemo(() => {
+    const counts = new Map<string, number>();
     for (const item of items) {
-      if (item.tactic) set.add(item.tactic);
+      counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
     }
-    return [...set].sort((a, b) => a.localeCompare(b));
+    return [...counts.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([value, count]) => ({
+        value,
+        label: value === "event-logs" ? "Event Logs" : value === "mitre-attack" ? "MITRE ATT&CK" : value,
+        count,
+      }));
+  }, [items]);
+
+  const tactics = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of items) {
+      if (item.tactic) counts.set(item.tactic, (counts.get(item.tactic) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([value, count]) => ({ value, label: value, count }));
   }, [items]);
 
   const availableOs = useMemo(() => {
-    const set = new Set<string>();
+    const counts = new Map<string, number>();
     for (const item of items) {
-      for (const os of item.os) set.add(os);
+      for (const os of item.os) counts.set(os, (counts.get(os) ?? 0) + 1);
     }
-    return [...set].sort((a, b) => a.localeCompare(b));
+    return [...counts.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([value, count]) => ({ value, label: OS_LABELS[value as OsTag] ?? value, count }));
   }, [items]);
 
   const availableTags = useMemo(() => {
-    const set = new Set<string>();
+    const counts = new Map<string, number>();
     for (const item of items) {
-      for (const tag of item.tags) set.add(tag);
+      for (const tag of item.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
     }
-    return [...set].sort((a, b) => a.localeCompare(b));
+    return [...counts.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([value, count]) => ({ value, label: value, count }));
   }, [items]);
 
   const filtered = useMemo(() => {
@@ -68,12 +89,6 @@ export function DocsCatalog({ items }: DocsCatalogProps) {
     });
   }, [items, selectedCategory, selectedOs, selectedTactic, selectedTag]);
 
-  const hasFilters =
-    selectedCategory !== "all" ||
-    selectedOs !== "all" ||
-    selectedTactic !== "all" ||
-    selectedTag !== "all";
-
   function reset() {
     setSelectedCategory("all");
     setSelectedOs("all");
@@ -81,166 +96,108 @@ export function DocsCatalog({ items }: DocsCatalogProps) {
     setSelectedTag("all");
   }
 
+  const filterGroups: FilterGroupConfig[] = [
+    {
+      id: "section",
+      label: "Section",
+      value: selectedCategory,
+      allLabel: "All sections",
+      options: sectionOptions,
+      onChange: setSelectedCategory,
+    },
+    {
+      id: "tactic",
+      label: "Tactic",
+      value: selectedTactic,
+      allLabel: "All tactics",
+      options: tactics,
+      onChange: setSelectedTactic,
+    },
+    {
+      id: "os",
+      label: "OS",
+      value: selectedOs,
+      allLabel: "All OS",
+      options: availableOs,
+      onChange: setSelectedOs,
+    },
+    {
+      id: "tag",
+      label: "Tag",
+      value: selectedTag,
+      allLabel: "All tags",
+      options: availableTags,
+      onChange: setSelectedTag,
+    },
+  ];
+
   return (
     <div className="not-prose mt-8 space-y-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          <select
-            value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
-            aria-label="Filter by docs section"
-            className="h-9 rounded-lg border border-fd-border bg-fd-card px-2.5 text-xs font-medium text-fd-foreground focus:border-fd-primary focus:outline-none sm:text-sm"
-          >
-            <option value="all">All sections</option>
-            <option value="event-logs">Event Logs</option>
-            <option value="mitre-attack">MITRE ATT&CK</option>
-          </select>
+      <FilterBar
+        groups={filterGroups}
+        resultCount={filtered.length}
+        resultLabel="guide"
+        onReset={reset}
+      />
 
-          <select
-            value={selectedTactic}
-            onChange={(e) => setSelectedTactic(e.target.value)}
-            aria-label="Filter by MITRE tactic"
-            className="h-9 rounded-lg border border-fd-border bg-fd-card px-2.5 text-xs font-medium text-fd-foreground focus:border-fd-primary focus:outline-none sm:text-sm"
-          >
-            <option value="all">All tactics</option>
-            {tactics.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={selectedOs}
-            onChange={(e) => setSelectedOs(e.target.value)}
-            aria-label="Filter by operating system"
-            className="h-9 rounded-lg border border-fd-border bg-fd-card px-2.5 text-xs font-medium text-fd-foreground focus:border-fd-primary focus:outline-none sm:text-sm"
-          >
-            <option value="all">All OS</option>
-            {availableOs.map((osKey) => (
-              <option key={osKey} value={osKey}>
-                {OS_LABELS[osKey as OsTag] ?? osKey}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={selectedTag}
-            onChange={(e) => setSelectedTag(e.target.value)}
-            aria-label="Filter by tag"
-            className="h-9 rounded-lg border border-fd-border bg-fd-card px-2.5 text-xs font-medium text-fd-foreground focus:border-fd-primary focus:outline-none sm:text-sm"
-          >
-            <option value="all">All tags</option>
-            {availableTags.map((tag) => (
-              <option key={tag} value={tag}>
-                {tag}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <span className="text-xs text-fd-muted-foreground sm:shrink-0">
-          {filtered.length} {filtered.length === 1 ? "guide" : "guides"}
-        </span>
-      </div>
-
-      {hasFilters && (
-        <div className="flex flex-wrap items-center gap-2">
-          {selectedCategory !== "all" && (
-            <button
-              type="button"
-              onClick={() => setSelectedCategory("all")}
-              className="inline-flex items-center gap-1 rounded-full border border-fd-border bg-fd-secondary px-2.5 py-0.5 text-xs font-medium text-fd-foreground hover:bg-fd-accent"
-            >
-              {selectedCategory === "event-logs" ? "Event Logs" : "MITRE ATT&CK"}
-              <X className="h-3 w-3" />
-            </button>
-          )}
-          {selectedTactic !== "all" && (
-            <button
-              type="button"
-              onClick={() => setSelectedTactic("all")}
-              className="inline-flex items-center gap-1 rounded-full border border-fd-border bg-fd-secondary px-2.5 py-0.5 text-xs font-medium text-fd-foreground hover:bg-fd-accent"
-            >
-              {selectedTactic}
-              <X className="h-3 w-3" />
-            </button>
-          )}
-          {selectedOs !== "all" && (
-            <button
-              type="button"
-              onClick={() => setSelectedOs("all")}
-              className="inline-flex items-center gap-1 rounded-full border border-fd-border bg-fd-secondary px-2.5 py-0.5 text-xs font-medium text-fd-foreground hover:bg-fd-accent"
-            >
-              {OS_LABELS[selectedOs as OsTag] ?? selectedOs}
-              <X className="h-3 w-3" />
-            </button>
-          )}
-          {selectedTag !== "all" && (
-            <button
-              type="button"
-              onClick={() => setSelectedTag("all")}
-              className="inline-flex items-center gap-1 rounded-full border border-fd-border bg-fd-secondary px-2.5 py-0.5 text-xs font-medium text-fd-foreground hover:bg-fd-accent"
-            >
-              {selectedTag}
-              <X className="h-3 w-3" />
-            </button>
-          )}
+      {filtered.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-fd-border bg-fd-card/40 px-6 py-12 text-center">
+          <p className="text-sm font-medium text-fd-foreground">No guides match those filters.</p>
           <button
             type="button"
             onClick={reset}
-            className="inline-flex items-center gap-1 text-xs font-medium text-fd-muted-foreground hover:text-fd-foreground"
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-fd-primary px-3.5 py-2 text-xs font-medium text-fd-primary-foreground"
           >
-            <RotateCcw className="h-3 w-3" />
-            Clear all
+            <RotateCcw className="h-3.5 w-3.5" />
+            Clear filters
           </button>
         </div>
-      )}
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        {filtered.map((item) => (
-          <Link
-            key={item.url}
-            href={item.url}
-            className="group flex flex-col rounded-lg border border-fd-border bg-fd-card p-4 transition hover:border-fd-primary/50"
-          >
-            <div className="mb-2 flex flex-wrap items-center gap-1.5">
-              {item.os.map((os) => (
-                <OsBadge key={os} os={os} />
-              ))}
-              <span className="inline-flex items-center gap-1 rounded bg-fd-secondary px-1.5 py-0.5 text-[11px] font-medium text-fd-secondary-foreground">
-                {item.category === "event-logs" ? (
-                  <BookOpen className="h-3 w-3" />
-                ) : (
-                  <Shield className="h-3 w-3" />
-                )}
-                {item.category === "event-logs" ? "Event Log" : item.tactic ?? "MITRE ATT&CK"}
-              </span>
-            </div>
-            <h3 className="text-sm font-semibold text-fd-foreground group-hover:text-fd-primary">
-              {item.title}
-            </h3>
-            <p className="mt-1 line-clamp-2 text-xs text-fd-muted-foreground">{item.description}</p>
-            {(item.channel || (item.techniqueIds && item.techniqueIds.length > 0)) && (
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                {item.channel && (
-                  <code className="rounded bg-fd-muted px-1.5 py-0.5 text-[10px] font-mono text-fd-muted-foreground">
-                    {item.channel}
-                  </code>
-                )}
-                {item.techniqueIds?.slice(0, 3).map((tid) => (
-                  <code
-                    key={tid}
-                    className="rounded bg-fd-muted px-1.5 py-0.5 text-[10px] font-mono text-fd-foreground"
-                  >
-                    {tid}
-                  </code>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {filtered.map((item) => (
+            <Link
+              key={item.url}
+              href={item.url}
+              className="group flex flex-col rounded-lg border border-fd-border bg-fd-card p-4 transition hover:border-fd-primary/50"
+            >
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                {item.os.map((os) => (
+                  <OsBadge key={os} os={os} />
                 ))}
+                <span className="inline-flex items-center gap-1 rounded bg-fd-secondary px-1.5 py-0.5 text-[11px] font-medium text-fd-secondary-foreground">
+                  {item.category === "event-logs" ? (
+                    <BookOpen className="h-3 w-3" />
+                  ) : (
+                    <Shield className="h-3 w-3" />
+                  )}
+                  {item.category === "event-logs" ? "Event Log" : item.tactic ?? "MITRE ATT&CK"}
+                </span>
               </div>
-            )}
-          </Link>
-        ))}
-      </div>
+              <h3 className="text-sm font-semibold text-fd-foreground group-hover:text-fd-primary">
+                {item.title}
+              </h3>
+              <p className="mt-1 line-clamp-2 text-xs text-fd-muted-foreground">{item.description}</p>
+              {(item.channel || (item.techniqueIds && item.techniqueIds.length > 0)) && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {item.channel && (
+                    <code className="rounded bg-fd-muted px-1.5 py-0.5 text-[10px] font-mono text-fd-muted-foreground">
+                      {item.channel}
+                    </code>
+                  )}
+                  {item.techniqueIds?.slice(0, 3).map((tid) => (
+                    <code
+                      key={tid}
+                      className="rounded bg-fd-muted px-1.5 py-0.5 text-[10px] font-mono text-fd-foreground"
+                    >
+                      {tid}
+                    </code>
+                  ))}
+                </div>
+              )}
+            </Link>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
