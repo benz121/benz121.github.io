@@ -1,0 +1,49 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-fd-background text-fd-foreground antialiased overflow-x-clip;
+  }
+
+  .prose table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .prose pre {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+
+.badge-os {
+  @apply inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium uppercase tracking-wide;
+}
+
+.badge-windows {
+  @apply border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300;
+}
+
+.badge-linux {
+  @apply border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300;
+}
+
+.badge-macos {
+  @apply border-zinc-500/30 bg-zinc-500/10 text-zinc-700 dark:text-zinc-300;
+}
+
+.badge-cloud {
+  @apply border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300;
+}
+
+.badge-multi {
+  @apply border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300;
+}
