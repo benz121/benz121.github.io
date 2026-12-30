@@ -1,0 +1,75 @@
+---
+title: "Archive Staging Artifacts"
+description: "Find archives built for collection and staging using 7-Zip, RAR, or built-in Windows compression."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0009 Collection"
+techniqueIds:
+  - T1560.001
+tags:
+  - collection
+  - archive
+  - staging
+  - dfir
+updated: "2026-12-30"
+---
+
+Find archives created on a host to stage collected data before exfiltration. Look at archive files, the archiving tool's history, and Prefetch entries under T1560.001.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| 7-Zip history | `HKCU\Software\7-Zip\FM\History` |
+| WinRAR history | `HKCU\Software\WinRAR\ArchHistory` |
+| Archives | `C:\Users\alice\*, C:\Windows\Temp\*, C:\Users\Public\*` |
+| Temp staging | `C:\Windows\Temp\*.zip, *.7z, *.rar` |
+| Prefetch | `C:\Windows\Prefetch\7Z.EXE-*.pf and 7ZFM.EXE-*.pf` |
+
+## What It Records
+
+- Archive file name, size, and creation time.
+- 7-Zip FM History: folder paths the archive tool opened, including source folders being collected.
+- WinRAR ArchHistory: archive paths and operation order.
+- Prefetch for archive tools, including 7z.exe, 7zFM.exe, rar.exe, and tar.exe run counts and last time.
+
+## How to Query
+
+```powershell
+Get-ChildItem C:\Users, C:\Windows\Temp, C:\ProgramData -Recurse -Include *.zip,*.7z,*.rar,*.tar,*7z -ErrorAction SilentlyContinue |
+  Sort-Object CreationTime -Descending | Select-Object -First 30 FullName, Length, CreationTime
+```
+
+```powershell
+reg query "HKCU\Software\7-Zip\FM\History" /s
+reg query "HKCU\Software\WinRAR\ArchHistory" /s
+```
+
+```powershell
+PECmd.exe -d C:\Windows\Prefetch --csv C:\Cases --csvf prefetch.csv
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 11 (FileCreate) for the archive and the staging directory
+- Security Event ID 4688 (Process Creation) for 7z.exe, rar.exe, tar.exe, or powershell Compress-Archive
+- File Share audit Event ID 5145 on the destination of a copy
+
+## Timestamps & Caveats
+
+- 7-Zip can be run with a command line that writes no history. The history keys only fill when the GUI is used.
+- Windows also has built-in `tar.exe`, `Compress-Archive`, and `makecab`, which leave no tool history at all. Check Prefetch and command lines.
+- Archives can be split into parts or renamed. Look for part files and matching sizes in temp folders.
+
+## Lab Verification
+
+1. On WS-LAB01 as alice, install or copy 7-Zip, then create a test archive with `C:\Program Files\7-Zip\7zG.exe a C:\Users\Public\lab-stage.7z C:\Users\Public\labtime.txt`.
+2. Run the file listing query and confirm lab-stage.7z with a recent CreationTime.
+3. Check Prefetch for 7zG.EXE and record its LastRun time.
+
+## False Positives & Evasion
+
+- Users zip folders for email and uploads every day.
+- Software installers and backup jobs build archives in temp folders.
+- Attackers use password-protected archives with a random name, or use Rclone or curl to send data without creating an archive at all.

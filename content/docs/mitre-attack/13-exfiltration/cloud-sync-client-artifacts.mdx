@@ -1,0 +1,73 @@
+---
+title: "Cloud Sync Client Artifacts"
+description: "Check OneDrive, Dropbox, and Google Drive sync folders, databases, and logs for cloud exfiltration."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0010 Exfiltration"
+techniqueIds:
+  - T1567.002
+tags:
+  - exfiltration
+  - cloud-sync
+  - onedrive
+  - dfir
+updated: "2026-12-30"
+---
+
+See whether a cloud sync client is installed and syncing files from this host, and which accounts or folders were added. Cloud sync is T1567.002 and often runs over already allowed HTTPS.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| OneDrive folder | `C:\Users\alice\OneDrive` |
+| OneDrive config | `C:\Users\alice\AppData\Local\Microsoft\OneDrive\settings` |
+| Dropbox config | `C:\Users\alice\AppData\Roaming\Dropbox\info.json` |
+| Google Drive | `C:\Users\alice\AppData\Local\Google\Drive\user_default\*` |
+| OneDrive logs | `C:\Users\alice\AppData\Local\Microsoft\OneDrive\logs\SyncDiagnostics.log` |
+
+## What It Records
+
+- Sync root paths and the associated account email or business tenant.
+- Sync client logs: file name, action (upload/download), and timestamp.
+- Dropbox info.json: account email, host id, and sync path.
+- Sync folder contents with last write times and new files created after the incident start.
+
+## How to Query
+
+```powershell
+Get-ChildItem "C:\Users\alice\AppData\Local\Microsoft\OneDrive\logs" -ErrorAction SilentlyContinue |
+  Select-Object Name, Length, LastWriteTime
+Select-String -Path "C:\Users\alice\AppData\Local\Microsoft\OneDrive\logs\SyncDiagnostics.log" -Pattern "Upload|Create" -ErrorAction SilentlyContinue | Select-Object -Last 20
+```
+
+```powershell
+Get-Content "C:\Users\alice\AppData\Roaming\Dropbox\info.json" -ErrorAction SilentlyContinue
+Get-ChildItem "C:\Users\alice\OneDrive" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 20 FullName, CreationTime, LastWriteTime
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 11 (FileCreate) for files in the sync folder
+- Sysmon Event ID 22 (DnsQuery) and Event ID 3 (NetworkConnect) for the cloud endpoints
+- Proxy and firewall logs for upload volume to the cloud provider
+- Microsoft-Office or OneDrive operational logs if enabled
+
+## Timestamps & Caveats
+
+- OneDrive logs are text and rotate. Copy them before the client restarts.
+- The sync folder may be under a different path after the user chooses a custom location or Files On-Demand is on. Check the settings JSON for the sync root.
+- HTTPS uploads to Microsoft, Dropbox, or Google look like normal allowlisted traffic. Use volume and timing, not just the destination.
+
+## Lab Verification
+
+1. On WS-LAB01 as alice, sign in to OneDrive in a lab tenant and create `lab-upload.txt` in the sync folder.
+2. Read the sync log and confirm the upload entry for lab-upload.txt.
+3. Check Sysmon 3 or the firewall log for connection to the OneDrive endpoint.
+
+## False Positives & Evasion
+
+- Many organizations standardize on OneDrive, and uploaded work files are normal activity.
+- Browser based uploads through the web UI leave no client log at all.
+- Attackers use their own cloud account, a personal SharePoint, or the web browser, and delete the local sync folder after upload.

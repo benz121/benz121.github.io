@@ -1,0 +1,9 @@
+{
+  "title": "08 Credential Access",
+  "pages": [
+    "index",
+    "sam-system-security-hives",
+    "lsass-dump-artifacts",
+    "credential-manager-dpapi"
+  ]
+}

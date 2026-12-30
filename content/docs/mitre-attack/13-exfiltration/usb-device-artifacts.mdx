@@ -1,0 +1,78 @@
+---
+title: "USB Device Artifacts"
+description: "Read USBSTOR, MountedDevices, and setupapi logs to trace removable storage use."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0010 Exfiltration"
+techniqueIds:
+  - T1052.001
+tags:
+  - exfiltration
+  - usb
+  - registry
+  - dfir
+updated: "2026-12-30"
+---
+
+Identify USB mass storage devices attached to a Windows host, when they connected, and with which drive letter, to support exfiltration over removable media under T1052.001.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| USBSTOR | `HKLM\SYSTEM\CurrentControlSet\Enum\USBSTOR\*` |
+| MountedDevices | `HKLM\SYSTEM\CurrentControlSet\MountedDevices` |
+| USB device key | `HKLM\SYSTEM\CurrentControlSet\Enum\USB\VID_*` |
+| setupapi | `C:\Windows\INF\setupapi.dev.log` |
+| Device install | `C:\Windows\System32\winevt\Logs\Microsoft-Windows-Partition%4Diagnostic.evtx` |
+
+## What It Records
+
+- USBSTOR key: device class, vendor, product, and serial number.
+- First Install and Last Arrival values, the timestamps the device was first and last connected.
+- FriendlyName and DriveLetter under the device key.
+- MountedDevices entries mapping `\DosDevices\E:` to the volume ID used in the USBSTOR serial.
+
+## How to Query
+
+```powershell
+Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Enum\USBSTOR" -ErrorAction SilentlyContinue |
+  ForEach-Object {
+    $_.PSChildName
+    Get-ChildItem $_.PSPath | ForEach-Object { Get-ItemProperty $_.PSPath | Select-Object FriendlyName, DeviceInstanceId }
+  }
+```
+
+```powershell
+Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceClasses\{53f56307-b6bf-11d0-94f2-00a0c91efb8b}" -ErrorAction SilentlyContinue
+Select-String -Path C:\Windows\INF\setupapi.dev.log -Pattern "USBSTOR|USB\\VID" | Select-Object -Last 30
+```
+
+```powershell
+EvtxECmd.exe -f "C:\Cases\WS-LAB01\Microsoft-Windows-Partition%4Diagnostic.evtx" --csv C:\Cases --csvf partition.csv
+```
+
+## Related Event Logs
+
+- Microsoft-Windows-Partition/Diagnostic Event ID 1006
+- Microsoft-Windows-Kernel-PnP/Configuration Event ID 400 and 410 if enabled
+- Windows Defender or EDR device control logs for blocked or allowed USB storage
+
+## Timestamps & Caveats
+
+- The USBSTOR key keeps history even after the drive is disconnected, but it can be cleared or deleted.
+- MountedDevices maps drive letters to volumes and is overwritten as drives are added. It is not a timestamp source.
+- The first install time is updated on some Windows versions. The setupapi log is the more accurate arrival time.
+
+## Lab Verification
+
+1. On WS-LAB01, attach a USB flash drive with a lab volume label.
+2. Wait a few seconds, then check USBSTOR for the device key and `Get-ItemProperty` for First Install and Last Arrival.
+3. Check setupapi.dev.log for the matching VID and PID lines with the current time.
+
+## False Positives & Evasion
+
+- Mice, keyboards, printers, and webcams also appear under USBSTOR on some builds. Filter by device class disk or the volume using Select-Object.
+- Admins and users attach flash drives for normal work all the time.
+- Attackers copy files to a phone or over the network instead, or use a USB device with the serial number changed.

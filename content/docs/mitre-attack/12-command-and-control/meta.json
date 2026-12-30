@@ -1,0 +1,8 @@
+{
+  "title": "12 Command and Control",
+  "pages": [
+    "index",
+    "dns-client-cache-network",
+    "proxy-wininet-artifacts"
+  ]
+}

@@ -1,0 +1,126 @@
+---
+title: "Correlating Entra ID Sign-In Logs With On-Premises Windows Logons"
+description: "Link Entra ID Sign-in and Audit logs using KQL with DC01 Security events 4624, 4768, 4769, and 4776 during a hybrid account compromise."
+date: "2026-12-04"
+category: Cloud Investigation
+os:
+  - cloud
+  - windows
+tags:
+  - entra-id
+  - hybrid
+  - event-logs
+  - cloud-dfir
+readingTime: "7 min"
+author: Uday
+featured: true
+---
+
+This guide walks through the hybrid account compromise question: did the Entra ID activity and the on-premises logon belong to the same identity and the same session? You correlate Entra ID Sign-in and Audit logs with `DC01` Security 4624, 4768, 4769, and 4776 to answer it. The lab scenario signs in as `alice@corp.local` from `203.0.113.50` and then lands on `WS-LAB01` through `DC01.corp.local`.
+
+## Lab timeline
+
+| Time (UTC) | Source | Event | Note |
+| --- | --- | --- | --- |
+| 2026-12-02 09:14:22 | Entra ID Sign-in | Success | `alice@corp.local`, IP `203.0.113.50`, MFA satisfied |
+| 2026-12-02 09:14:31 | Entra ID Audit | Add member to role | `alice` added to a privileged group |
+| 2026-12-02 09:15:02 | DC01 Security | 4768 | TGT requested for `alice`, IP `10.10.4.21` |
+| 2026-12-02 09:15:04 | DC01 Security | 4624 | Logon type 3, `alice`, source `10.10.4.21` |
+| 2026-12-02 09:15:10 | DC01 Security | 4776 | NTLM credential validation for `alice` |
+| 2026-12-02 09:15:12 | WS-LAB01 Security | 4624 | Logon type 10, `alice` from `10.10.4.21` |
+
+## 1. Anchor on the Entra ID sign-in
+
+Start in the Entra ID Sign-in log. Pull the `UserPrincipalName`, `IPAddress`, `AppDisplayName`, `ConditionalAccessStatus`, and `AuthenticationRequirement`. For a hybrid compromise, the interesting fields are `DeviceDetail.OperatingSystem` and `IsInteractive`, which help you decide whether the sign-in came from a browser session or a token replay.
+
+```kusto
+SigninLogs
+| where TimeGenerated between (datetime(2026-12-02 09:00) .. datetime(2026-12-02 10:00))
+| where UserPrincipalName =~ "alice@corp.local"
+| project TimeGenerated, IPAddress, AppDisplayName, ResultType,
+          ConditionalAccessStatus, AuthenticationRequirement, DeviceDetail
+| order by TimeGenerated asc
+```
+
+If the sign-in came from an IP outside your corporate ranges, note it. `203.0.113.50` is RFC 5737 documentation space and stands in for a hostile host in this lab.
+
+## 2. Pull the Audit log for the same window
+
+Entra ID Audit logs capture directory changes made by that session: role assignments, password resets, app consent grants, and permanent role activations. A sign-in followed within seconds by a privileged role add is the classic takeover pattern.
+
+```kusto
+AuditLogs
+| where TimeGenerated between (datetime(2026-12-02 09:00) .. datetime(2026-12-02 10:00))
+| where InitiatedBy.user.userPrincipalName =~ "alice@corp.local"
+| project TimeGenerated, OperationName, Result,
+          TargetResources = tostring(TargetResources)
+| order by TimeGenerated asc
+```
+
+## 3. Match the DC side: 4768, 4769, and 4776
+
+On `DC01`, a hybrid user's Kerberos traffic and NTLM fallback show up as three events:
+
+- **4768**: a TGT was requested. `IpAddress` in the event is the workstation that asked, and `TargetUserName` is the account.
+- **4769**: a service ticket was requested. Look for a `ServiceName` such as `cifs/WS-LAB01` or `krbtgt`, and the same source IP.
+- **4776**: NTLM credential validation by the domain controller. This fires when a legacy app or a finalized logon skips Kerberos.
+
+```powershell
+Get-WinEvent -FilterHashtable @{ LogName='Security'; Id=4768,4769,4776;
+  StartTime=[datetime]'2026-12-02 09:00'; EndTime=[datetime]'2026-12-02 10:00' } |
+Select-Object TimeCreated, Id, @{n='User';e={$_.Properties[0].Value}},
+  @{n='Ip';e={$_.Properties[6].Value}} | Format-Table -AutoSize
+```
+
+The key join value is the source IP. In the lab, `10.10.4.21` is `WS-LAB01`. If the DC records a 4768 from an IP that is not a workstation you manage, treat it as a token or session relay.
+
+## 4. Tie it to the workstation logon: 4624
+
+A successful logon on `WS-LAB01` closes the chain. Check event 4624 for `LogonType` 10 (RemoteInteractive / RDP) or 3 (network), the `TargetUserName`, and the `IpAddress` field. Then look at the preceding 4672 for special privileges.
+
+```powershell
+Get-WinEvent -FilterHashtable @{ LogName='Security'; Id=4624,4672;
+  StartTime=[datetime]'2026-12-02 09:00'; EndTime=[datetime]'2026-12-02 10:00' } |
+Where-Object { $_.Properties[5].Value -eq 'alice' } |
+Select-Object TimeCreated, Id, @{n='Type';e={$_.Properties[8].Value}},
+  @{n='Ip';e={$_.Properties[18].Value}} | Format-Table -AutoSize
+```
+
+Match the workstation logon time to the Entra ID session window. A 4624 that lands inside the sign-in window, from the same IP family, with the same account, is your link. A 4624 hours later needs a different explanation.
+
+## 5. Build the joined timeline
+
+A simple script merges the cloud and on-prem rows into one sorted view. Export the Entra ID rows to JSON with `SigninLogs | project ...`, then join the DC events on time and account.
+
+```powershell
+$cloud = Get-Content entra-signin.json | ConvertFrom-Json
+$dc = Get-WinEvent -FilterHashtable @{ LogName='Security'; Id=4624,4768,4769,4776 } |
+  Select-Object TimeCreated, Id, Message
+$all = @($cloud | ForEach-Object { [pscustomobject]@{ Time=$_.TimeGenerated; Source='EntraID'; Id=$_.ResultType; UPN=$_.UserPrincipalName; IP=$_.IPAddress } }) +
+       @($dc | ForEach-Object { [pscustomobject]@{ Time=$_.TimeCreated; Source='DC01'; Id=$_.Id; UPN='alice'; IP=$_.Message } })
+$all | Sort-Object Time | Format-Table -AutoSize
+```
+
+## False positives
+
+- A user with a valid session can legitimately sign in to the portal and then RDP to a server. Look for the privilege change or a new device, not just the two events sharing a minute.
+- Kerberos ticket renewal generates 4768 and 4769 every few hours. Filter for the first request in the window or for a new source IP.
+- 4776 NTLM validation is normal for older file shares and printers. Treat it as signal only when it appears with a suspicious account or host.
+- Time skew between Entra ID and `DC01` can be seconds. Allow a margin of 2 to 5 minutes when joining.
+
+## Evasion notes
+
+- Attackers replay a stolen session cookie to bypass MFA. The Sign-in log shows `AuthenticationRequirement` as `multiFactorAuthentication` but the source IP and device differ from the user's normal pattern.
+- If the attacker clears DC Security logs, pull 4624, 4768, and 4769 from the SIEM copy. Compare the record count to the local EVTX.
+- A hybrid identity can be abused through the Azure AD Connect service account. Watch for 4624 type 3 from the sync server into `DC01` and the corresponding Entra ID directory change.
+
+## Verification checklist
+
+- [ ] Entra ID Sign-in rows pulled for the account and window, IP and device noted.
+- [ ] Entra ID Audit rows reviewed for role changes and consent grants.
+- [ ] `DC01` 4768, 4769, and 4776 exported and source IPs matched.
+- [ ] `WS-LAB01` 4624 and 4672 pulled for the same window.
+- [ ] Cloud and on-prem rows sorted into one timeline and the gap checked.
+- [ ] SIEM copy compared against local EVTX for missing DC records.
+
+In the lab, trigger the chain by signing in as `alice@corp.local` in the portal from `203.0.113.50`, adding a role, then opening an RDP session to `WS-LAB01`. The sign-in, audit, 4768, and 4624 events should line up in the joined view within the same minute.

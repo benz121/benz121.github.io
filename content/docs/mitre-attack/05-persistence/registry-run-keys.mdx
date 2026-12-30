@@ -1,0 +1,82 @@
+---
+title: "Registry Run Keys"
+description: "Check Run, RunOnce, and related autostart keys for logon persistence."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0003 Persistence"
+techniqueIds:
+  - T1547.001
+tags:
+  - persistence
+  - registry
+  - autostart
+  - run-keys
+updated: "2026-12-30"
+---
+
+Find commands that run at logon or boot from the Run and RunOnce keys, and see which user hive or machine hive holds them. Run keys are the most common T1547.001 location and the first place to look during triage.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| HKLM Run | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run` |
+| HKLM RunOnce | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce` |
+| HKCU Run | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
+| HKCU RunOnce | `HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce` |
+| Wow64 Run | `HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run` |
+| Policies Run | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run` |
+
+## What It Records
+
+- Value name and command line data. The name is often disguised as a vendor or update task.
+- Key LastWriteTime, which is usually the time the value was written.
+- Which hive and SID owns the key: HKLM runs for every user, HKCU runs only for that account.
+- Related keys: RunServices, RunServicesOnce, and the 32-bit WOW6432Node view.
+
+## How to Query
+
+```powershell
+$keys = @(
+  "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+  "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce",
+  "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run",
+  "HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce",
+  "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run"
+)
+foreach ($k in $keys) { Write-Output "== $k"; Get-ItemProperty $k -ErrorAction SilentlyContinue }
+```
+
+```powershell
+RECmd.exe --bn C:\Tools\RECmd\Batch\RunKeys.reb -d C:\Cases\WS-LAB01 --csv C:\Cases --csvf runkeys.csv
+```
+
+```cmd
+reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /s
+```
+
+## Related Event Logs
+
+- Security Event ID 4688 (Process Creation) for the started process at logon
+- Sysmon Event ID 13 (RegistryValueSet) for writes to Run keys
+- Microsoft-Windows-Sysmon/Operational Event ID 12 (RegistryObjectAdd) if registry auditing is on
+
+## Timestamps & Caveats
+
+- Key LastWriteTime can be changed. Compare with the value written time in Sysmon 13 when available.
+- HKLM keys need admin to modify, so a new HKLM Run value on a non-admin account is a privilege escalation signal.
+- Parse every user's NTUSER.DAT. Looking only at the live HKCU misses other profiles and offline images.
+- RunOnce entries are deleted after the next logon, so a missing entry does not mean the key was never used.
+
+## Lab Verification
+
+1. On WS-LAB01 as alice, run `New-ItemProperty -Path HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name LabTest -Value 'C:\Windows\System32\notepad.exe'`.
+2. Run the PowerShell loop above and confirm LabTest is listed with the notepad path.
+3. Delete the value when the test is done.
+
+## False Positives & Evasion
+
+- OneDrive, Teams, SecurityHealth, and vendor update agents add legitimate Run values.
+- Software installers commonly drop Run entries for tray helpers.
+- Attackers write to HKCU Run under a benign name, use a scheduled task instead, or delete the value after the first logon.

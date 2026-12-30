@@ -1,0 +1,79 @@
+---
+title: "DNS Client Cache and Network Connection Records"
+description: "Read DNS cache and network connection state to find C2 domains and endpoints."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0011 Command and Control"
+techniqueIds:
+  - T1071.004
+tags:
+  - command-and-control
+  - dns
+  - network
+  - dfir
+updated: "2026-12-30"
+---
+
+Find domains the host resolved and outbound connections it opened so you can match them to C2 infrastructure used over DNS under T1071.004.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| DNS cache | `ipconfig /displaydns` |
+| DNS cache key | `HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsCache` |
+| Netstat state | `netstat -ano and Get-NetTCPConnection` |
+| Firewall log | `C:\Windows\System32\LogFiles\Firewall\pfirewall.log` |
+| Hosts file | `C:\Windows\System32\drivers\etc\hosts` |
+| Sysmon DNS | `Microsoft-Windows-Sysmon/Operational Event ID 22` |
+
+## What It Records
+
+- Resolved domain and IP with the TTL remaining.
+- TCP or UDP connections with owning PID and user.
+- Firewall drops in pfirewall.log with source and destination IP and port.
+- Hosts file entries, which attackers use to redirect domains without changing DNS.
+
+## How to Query
+
+```powershell
+ipconfig /displaydns | Out-File C:\Cases\dns-cache.txt -Encoding utf8
+```
+
+```powershell
+Get-NetTCPConnection -State Established | ForEach-Object {
+  $p = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue
+  [pscustomobject]@{ Remote = $_.RemoteAddress; Port = $_.RemotePort; Process = $p.ProcessName; PID = $_.OwningProcess }
+} | Select-Object Remote, Port, Process, PID | Sort-Object Process
+```
+
+```powershell
+Get-Content C:\Windows\System32\drivers\etc\hosts | Select-String -NotMatch '^\s*#'
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 22 (DnsQuery) in Microsoft-Windows-Sysmon/Operational
+- Sysmon Event ID 3 (NetworkConnect)
+- Microsoft-Windows-DNS-Client/Operational Event IDs 3008 and 3009 if enabled
+- Windows Firewall dropped packet log if configured
+
+## Timestamps & Caveats
+
+- The DNS cache clears on reboot or `ipconfig /flushdns` and holds only recent entries.
+- Netstat shows only the current state at collection time. Short-lived C2 beacons will not be there.
+- HTTPS over port 443 could be any process. Use TLS SNI or a network sensor to confirm the destination.
+- The hosts file is a common persistence trick and is excluded by some baseline checks.
+
+## Lab Verification
+
+1. On WS-LAB01, run `Resolve-DnsName example.org` and `Invoke-WebRequest https://example.org -UseBasicParsing`.
+2. Run `ipconfig /displaydns | findstr example.org` and confirm the entry.
+3. Run the Get-NetTCPConnection loop and confirm the PowerShell process holds the connection.
+
+## False Positives & Evasion
+
+- Telemetry, Windows Update, Teams, and browsers dominate the DNS cache.
+- Proxy servers and VPN clients own many connections.
+- Attackers use DoH in a browser, sleep long beacons, or tunnel through allowed services like Microsoft Graph, which bypasses the Windows DNS cache.

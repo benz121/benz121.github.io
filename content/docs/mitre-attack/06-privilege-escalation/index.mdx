@@ -1,0 +1,28 @@
+---
+title: "06 Privilege Escalation"
+description: "Windows artifacts that point to UAC bypass and DLL search order hijacking mapped to TA0004."
+os:
+  - windows
+category: mitre-attack
+tags:
+  - mitre-attack
+  - privilege-escalation
+  - dfir
+updated: "2026-12-30"
+---
+
+Privilege Escalation (TA0004) on Windows usually shows up as a medium-integrity process spawning a high-integrity one without a UAC prompt, or as a signed binary loading a DLL from a user-writable folder.
+The two pages here cover the traces you can check on disk: the UAC bypass pattern and the DLL hijack path. Both are best confirmed with Process Monitor or the parent process chain in 4688 and Sysmon 1.
+
+## Artifact Pages
+
+| Page | What it covers |
+| --- | --- |
+| [uac-bypass-artifacts](uac-bypass-artifacts) | UAC bypass clues in registry, auto-elevated binaries, and process lineage, T1548.002. |
+| [dll-hijacking-artifacts](dll-hijacking-artifacts) | DLL search order folders, missing DLLs, and side-by-side load paths, T1574.001. |
+
+## Triage Order
+
+1. Look for auto-elevated binaries (fodhelper, sdclt, computerdefaults) running from unexpected parents.
+2. Check registry keys used for command hijacking under HKCU\Software\Classes.
+3. Review user-writable folders that appear in DLL search paths for writable copies of signed DLLs.

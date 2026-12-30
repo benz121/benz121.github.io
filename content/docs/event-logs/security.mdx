@@ -1,0 +1,151 @@
+---
+title: Security Event Log
+description: Triage Windows Security.evtx for logons, process creation, privilege use, account changes, and log tampering.
+os:
+  - windows
+category: event-logs
+channel: Security
+tags:
+  - event-logs
+  - windows
+  - security
+  - authentication
+updated: "2026-12-30"
+---
+
+The Security log is the primary record of authentication, authorization, and audit policy activity on a Windows host. Use it to answer who logged on, from where, with what privilege, and whether anyone changed the audit trail.
+
+The channel is enabled by default but many Event IDs only appear when the matching advanced audit subcategory is turned on. Check the effective policy before you read an empty log as evidence.
+
+## File Location & Enablement
+
+| Item | Value |
+| --- | --- |
+| Channel | `Security` |
+| File | `C:\Windows\System32\winevt\Logs\Security.evtx` |
+| Default size | 20 MB (wraps, older records overwritten) |
+| Audit source | `auditpol /get /category:*` |
+
+```powershell
+# Show the current audit policy for the subcategories that drive this log
+auditpol /get /category:Logon/Logoff,Detailed\ Tracking,Object\ Access,Policy\ Change,Account\ Management
+
+# Confirm the channel state and retention
+Get-WinEvent -ListLog Security | Select-Object LogName, IsEnabled, MaximumSizeInBytes, RecordCount, LogMode
+
+# Widen the log in a lab so you can retain events across a test
+wevtutil sl Security /ms:209715200
+```
+
+Turn on the subcategories you need with `auditpol`. Process creation needs `Detailed Tracking` -> `Process Creation`, and the command line only lands in 4688 after you enable `Include command line in process creation events` under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit`.
+
+## When to Use It
+
+- Build a logon timeline for `alice` or `svc_backup` across a workstation or `DC01.corp.local`.
+- Pivot from a suspicious logon to the process that account started.
+- Spot privilege abuse: special privileges assigned, explicit credential use, service or task changes.
+- Confirm log clearing (1102) or audit policy tampering (4719) on the same host.
+
+## Key Event IDs
+
+| Event ID | Meaning | Forensic value |
+| --- | --- | --- |
+| 4624 | An account logged on | Logon type and source IP separate console, network, and RDP |
+| 4625 | Failed logon | Password spray and brute force, check SubStatus |
+| 4634 / 4647 | Logoff / user initiated logoff | Closes a session bracket |
+| 4648 | Logon using explicit credentials | RunAs, lateral movement with stolen creds |
+| 4672 | Special privileges assigned | Admin or SYSTEM logon, always paired with 4624 |
+| 4688 | Process created | Command line when policy is on, pairs with Sysmon 1 |
+| 4689 | Process exited | Useful for process duration |
+| 4720 / 4722 / 4726 | Account created / enabled / deleted | Persistence through local or domain accounts |
+| 4728 / 4732 / 4756 | Added to a security group | Privilege escalation, watch Domain Admins and Administrators |
+| 4698 / 4702 / 4699 | Scheduled task created / changed / deleted | Includes the full task XML |
+| 4697 | Service installed | Security record of a service install, correlate with System 7045 |
+| 1102 | Audit log was cleared | High signal tampering indicator |
+| 4719 | Audit policy changed | Who weakened logging and when |
+
+## Logon Type Quick Reference
+
+| Type | Name | Typical source |
+| --- | --- | --- |
+| 2 | Interactive | Console or RDP session at the keyboard |
+| 3 | Network | SMB share, mapped drive, remote registry |
+| 4 | Batch | Scheduled task running as a service account |
+| 5 | Service | Service control manager starting a service |
+| 7 | `Unlock` | Workstation session resume |
+| 9 | New credentials | `net use` or `runas /netonly`, 4648 usually appears too |
+| 10 | RemoteInteractive | RDP, pair with TerminalServices LocalSessionManager 21 |
+| 11 | CachedInteractive | Domain logon without a reachable DC |
+
+## Example Forensic Queries
+
+```powershell
+# Helper: turn EventData into a hashtable keyed by field name
+function Get-SecData([System.Diagnostics.Eventing.Reader.EventRecord]$evt) {
+  $h = @{}
+  foreach ($d in ([xml]$evt.ToXml()).Event.EventData.Data) { $h[$d.Name] = $d.'#text' }
+  $h
+}
+
+# Successful logons for one account in a time window
+Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4624; StartTime=(Get-Date).AddDays(-2)} |
+  ForEach-Object { $d = Get-SecData $_; if ($d.TargetUserName -match 'alice|svc_backup') {
+    [pscustomobject]@{ Time=$_.TimeCreated; LogonType=$d.LogonType; User=$d.TargetUserName
+      IP=$d.IpAddress; Workstation=$d.WorkstationName; AuthPkg=$d.AuthenticationPackageName } } }
+```
+
+```powershell
+# Failed logons grouped by source address and sub status
+Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4625; StartTime=(Get-Date).AddDays(-1)} |
+  ForEach-Object { $d = Get-SecData $_; [pscustomobject]@{ IP=$d.IpAddress; SubStatus=$d.SubStatus } } |
+  Group-Object IP, SubStatus | Sort-Object Count -Descending | Select-Object Count, Name
+```
+
+```powershell
+# Process creation with command line, only when 4688 auditing is enabled
+Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4688; StartTime=(Get-Date).AddHours(-6)} |
+  ForEach-Object { $d = Get-SecData $_; if ($d.CommandLine -match 'powershell|wmic|schtasks|bitsadmin') {
+    [pscustomobject]@{ Time=$_.TimeCreated; Image=$d.NewProcessName
+      Cmd=$d.CommandLine; Parent=$d.ParentProcessName; User=$d.SubjectUserName } } }
+```
+
+```powershell
+# Log clearing and audit policy tampering
+Get-WinEvent -FilterHashtable @{LogName='Security'; Id=1102,4719} -MaxEvents 20 |
+  Select-Object TimeCreated, Id, Message
+```
+
+```powershell
+# wevtutil export for offline parsing
+wevtutil epl Security C:\Evidence\evtx\Security.evtx /ow:true
+
+# EvtxECmd parse of an exported Security log
+EvtxECmd.exe -f C:\Evidence\evtx\Security.evtx --csv C:\Evidence\out --csvf security.csv
+```
+
+## Lab Check
+
+1. On `WS-LAB01`, create a local test account and add it to Administrators:
+
+```powershell
+net user test_alice P@ssw0rd123 /add
+net localgroup Administrators test_alice /add
+```
+
+2. Confirm 4720 and 4732 landed in the log:
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4720,4732} -MaxEvents 5 |
+  Select-Object TimeCreated, Id, Message
+```
+
+3. Run `wevtutil cl Security` on a disposable snapshot to confirm 1102 fires, then restore from the snapshot. Log on over RDP from `10.0.0.25` and confirm a 4624 with Logon Type 10 and that source address.
+
+## False Positives & Evasion Notes
+
+- Logon Type 3 from a server or backup account is normal file share noise. Logon Type 10 from an unexpected subnet is not.
+- 4625 bursts from one address can be a stale mapped drive or a scanner; compare SubStatus `0xC000006A` (bad password) with `0xC0000064` (no such user).
+- 4672 fires on every admin logon, including service start and scheduled jobs run as SYSTEM.
+- Evasion: attackers with admin rights can clear the log (1102) or stop the event log service, so also check System 104 and the EVTX file timestamps.
+- Evasion: `auditpol /clear` or a policy change (4719) removes future records. Absence of 4688 on a host that should audit process creation is a finding, not proof of clean activity.
+- Evasion: many actions run as `SYSTEM` or through `svchost.exe`, so 4688 shows a benign parent and blank command line unless sysmon or command line auditing is on.

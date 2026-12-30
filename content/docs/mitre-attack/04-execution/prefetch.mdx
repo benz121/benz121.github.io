@@ -1,0 +1,72 @@
+---
+title: "Prefetch Files"
+description: "Read Prefetch to confirm execution, run count, and loaded DLLs for a binary."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0002 Execution"
+techniqueIds:
+  - T1059
+tags:
+  - execution
+  - prefetch
+  - dfir
+updated: "2026-12-30"
+---
+
+Use Prefetch to confirm a binary ran on this host, when it last ran, how many times, and which files and DLLs it touched, including script interpreters used for T1059.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Prefetch folder | `C:\Windows\Prefetch\*.pf` |
+| File format | `MAM compressed, Windows 8 and later; uncompressed on Windows 7` |
+| Example | `C:\Windows\Prefetch\POWERSHELL.EXE-<HASH>.pf` |
+
+## What It Records
+
+- Executable name in the file name, for example `CMD.EXE-1234ABCD.pf`.
+- Last run time and up to seven previous run times (Windows 8.1 and later store one timestamp plus a run counter).
+- Run count.
+- Referenced file paths and volumes the process accessed during its first 10 seconds.
+- Loaded DLLs and device paths.
+
+## How to Query
+
+```powershell
+PECmd.exe -d C:\Windows\Prefetch --csv C:\Cases --csvf prefetch.csv
+```
+
+```powershell
+PECmd.exe -f "C:\Windows\Prefetch\CMD.EXE-1234ABCD.pf"
+```
+
+```powershell
+Get-ChildItem C:\Windows\Prefetch\*.pf | Sort-Object LastWriteTime -Descending | Select-Object -First 20 Name, Length, LastWriteTime
+```
+
+## Related Event Logs
+
+- Security Event ID 4688 (Process Creation) with command line auditing enabled
+- Sysmon Event ID 1 (ProcessCreate)
+- Microsoft-Windows-PowerShell/Operational Event ID 4104 for script content when T1059.001 is involved
+
+## Timestamps & Caveats
+
+- The Prefetch folder is writable by administrators, so it can be padded with fake files or deleted. Check the folder ACL and the number of files.
+- Only the last run time is reliable in most builds; earlier times are reconstructed from a counter and may be approximate.
+- Prefetch stops recording on servers running the default Windows Server setting and when `EnablePrefetcher` is set to 0. Absence proves nothing.
+- PECmd shows both LastRun and file modification times. A modification time newer than LastRun is a hint of tampering.
+
+## Lab Verification
+
+1. On WS-LAB01, run `cmd.exe /c echo test` and note the time.
+2. Run `PECmd.exe -d C:\Windows\Prefetch --csv C:\Cases` and open `CMD.EXE-*.pf` in the CSV output.
+3. Confirm LastRun matches the test time and the run count went up by one.
+
+## False Positives & Evasion
+
+- Windows itself creates Prefetch for most system binaries and update helpers.
+- Prefetch entries for PowerShell, wscript, mshta, and rundll32 are common on admin workstations.
+- Attackers run payloads from renamed system binaries, disable Prefetch, or forge .pf files with tools like Prefetch forgery scripts.

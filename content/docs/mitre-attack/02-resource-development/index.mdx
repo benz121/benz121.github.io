@@ -1,0 +1,27 @@
+---
+title: "02 Resource Development"
+description: "Windows traces of staged tooling, build output, and downloaded attack kits mapped to TA0042."
+os:
+  - windows
+category: mitre-attack
+tags:
+  - mitre-attack
+  - resource-development
+  - dfir
+updated: "2026-12-30"
+---
+
+Resource Development (TA0042) covers infrastructure and tooling prepared before an intrusion. On a Windows host this usually appears as staging folders, compiled payloads, and toolkits copied in from a share, USB drive, or download.
+The artifacts here overlap with Initial Access and Execution. Look for folders with many short-lived, similarly named files, and for binaries in user-writable paths that have no parent application.
+
+## Artifact Pages
+
+| Page | What it covers |
+| --- | --- |
+| [staged-tooling-artifacts](staged-tooling-artifacts) | Staging directories, downloaded tool archives, and compile leftovers that point to T1588. |
+
+## Triage Order
+
+1. List recently created executables and archives under user profile paths and Public.
+2. Check downloads and temp folders for tool names such as mimikatz, PsExec, or SharpHound archives.
+3. Review Prefetch and Amcache to see whether staged binaries ever ran.

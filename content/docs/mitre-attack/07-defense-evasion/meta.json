@@ -1,0 +1,9 @@
+{
+  "title": "07 Defense Evasion",
+  "pages": [
+    "index",
+    "event-log-clearing",
+    "timestomping-usn-mft",
+    "powershell-history-consolehost"
+  ]
+}

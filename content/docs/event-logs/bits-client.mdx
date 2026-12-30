@@ -1,0 +1,142 @@
+---
+title: BITS Client Log
+description: Track Background Intelligent Transfer Service jobs, source URLs, and local destinations in Microsoft-Windows-Bits-Client/Operational.
+os:
+  - windows
+category: event-logs
+channel: Microsoft-Windows-Bits-Client/Operational
+tags:
+  - event-logs
+  - bits
+  - windows
+  - download
+updated: "2026-12-30"
+---
+
+BITS downloads and uploads files in the background under `svchost.exe`, which makes it a quiet way to fetch payloads that survives reboots. Use this channel to tie a job creation (3) to its URL (59/60), destination path (16403), and completion state (4/60).
+
+The channel is enabled by default. Event 3 on newer Windows builds includes the creating process path and PID; older builds only show the job owner. That difference matters when you attribute the job.
+
+## File Location & Enablement
+
+| Item | Value |
+| --- | --- |
+| Channel | `Microsoft-Windows-Bits-Client/Operational` |
+| File | `C:\Windows\System32\winevt\Logs\Microsoft-Windows-Bits-Client%4Operational.evtx` |
+| Job database | `C:\ProgramData\Microsoft\Network\Downloader\qmgr.db` (Windows 10/11, ESE database) |
+| Legacy database | `qmgr0.dat` / `qmgr1.dat` on older builds |
+
+```powershell
+Get-WinEvent -ListLog 'Microsoft-Windows-Bits-Client/Operational' |
+  Select-Object LogName, IsEnabled, RecordCount
+
+# Show active BITS jobs (may be empty if the job already completed)
+Get-BitsTransfer -AllUsers -ErrorAction SilentlyContinue | Select-Object JobId, DisplayName, JobState, OwnerAccount
+```
+
+## When to Use It
+
+- Explain a `svchost.exe` network connection to an external host that Sysmon 3 flagged.
+- Find the local path a payload was written to after a job was started by `bitsadmin` or `Start-BitsTransfer`.
+- See whether a transfer job was used to execute a command on completion (NotifyCmdLine in the job DB, not the log).
+- Confirm the source URL behind a quarantined or known-malicious file.
+
+## Key Event IDs
+
+| Event ID | Meaning | Forensic value |
+| --- | --- | --- |
+| 1 | Job resumed | Job moved out of suspended state |
+| 2 | Job suspended | Paused, often by the owner or a user logoff |
+| 3 | Job created | Job title, GUID, owner, process path and PID on newer builds |
+| 4 | Job completed | Files transferred, byte total, title, job GUID |
+| 5 | Job cancelled | Cancelled by owner or admin |
+| 59 | Transfer started | Job GUID, transfer ID, URL, file size |
+| 60 | Transfer stopped | URL and status code; `0x0` and full bytes means success |
+| 61 | Transfer stopped with warning | Same shape as 60, warning level |
+| 64 | Notify command failed to launch | Shows the post-job command line even if it failed |
+| 16403 | Job parameters set | `RemoteName` (source URL) and `LocalName` (destination path) |
+| 16404 | Job parameters modified | Destination or remote name changed after creation |
+
+## Example Forensic Queries
+
+```powershell
+# Helper: map EventData names to values, and pull the job GUID from the XML
+function Get-BitsData([System.Diagnostics.Eventing.Reader.EventRecord]$evt) {
+  $h = @{}
+  foreach ($d in ([xml]$evt.ToXml()).Event.EventData.Data) { $h[$d.Name] = $d.'#text' }
+  $h
+}
+
+# All job creations from the last 7 days, with process path when available
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Bits-Client/Operational'; Id=3; StartTime=(Get-Date).AddDays(-7)} |
+  ForEach-Object { $d = Get-BitsData $_; [pscustomobject]@{ Time=$_.TimeCreated
+    Title=$d.jobTitle; Id=$d.jobId; Owner=$d.jobOwner; Process=$d.processPath; PID=$d.processId } }
+```
+
+```powershell
+# URLs transferred, joined to the job GUID (59, 60, 61, 16403)
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Bits-Client/Operational'; Id=59,60,16403; StartTime=(Get-Date).AddDays(-7)} |
+  ForEach-Object { $d = Get-BitsData $_; $url = if ($d.url) { $d.url } else { $d.RemoteName }
+    [pscustomobject]@{ Time=$_.TimeCreated; Id=$_.Id; JobId=$d.Id; Url=$url
+      Local=$d.LocalName; Bytes=$d.bytesTransferred; Status=$d.hr } }
+```
+
+```powershell
+# Jobs created by a non-standard process (anything other than svchost or known updaters)
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Bits-Client/Operational'; Id=3} |
+  ForEach-Object { $d = Get-BitsData $_; if ($d.processPath -and $d.processPath -notmatch 'svchost|OneDrive|EdgeUpdate|WindowsUpdate') {
+    [pscustomobject]@{ Time=$_.TimeCreated; Process=$d.processPath; Title=$d.jobTitle; Owner=$d.jobOwner } } }
+```
+
+```powershell
+# Notify command failures expose the post-download command
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Bits-Client/Operational'; Id=64} |
+  Select-Object TimeCreated, Message -First 20
+```
+
+```powershell
+# XPath and export for offline parsing
+wevtutil qe 'Microsoft-Windows-Bits-Client/Operational' /q:"*[System[(EventID=3)]]" /c:20 /f:text
+wevtutil epl 'Microsoft-Windows-Bits-Client/Operational' C:\Evidence\evtx\Bits-Client.evtx
+EvtxECmd.exe -f C:\Evidence\evtx\Bits-Client.evtx --csv C:\Evidence\out --csvf bits.csv
+```
+
+## Lab Check
+
+1. On `WS-LAB01`, create a small transfer job and let it complete:
+
+```powershell
+Start-BitsTransfer -Source 'http://10.0.0.5/lab.bin' -Destination 'C:\Users\alice\Downloads\lab.bin' -DisplayName 'LabBits'
+Get-BitsTransfer -Name 'LabBits' | Select-Object JobId, JobState, DisplayName
+```
+
+2. Confirm the lifecycle and the destination path:
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Bits-Client/Operational'; StartTime=(Get-Date).AddMinutes(-5)} |
+  Select-Object TimeCreated, Id, Message
+```
+
+3. Expect 3 (create), 16403 (parameters with remote and local names), 59 (started), 60 (stopped with status `0x0`), 4 (completed).
+
+4. Clear the job list and confirm whether the job survives:
+
+```powershell
+Get-BitsTransfer -AllUsers | Remove-BitsTransfer
+```
+
+## False Positives & Evasion Notes
+
+- Windows Update, OneDrive, Microsoft Store, and Edge all use BITS heavily. Event 3 volume is high on normal desktops; filter by `processPath` or by job title.
+- 59 and 60 do not carry the local destination path or the owner. You need to join on the job ID to 3 and 16403.
+- A BITS job that completes may be removed from `qmgr.db`, so the event log is sometimes the only record left. The destination file stays on disk.
+- Evasion: a job created with `bitsadmin /transfer` is owned by the invoking user, while the transfer runs as SYSTEM or the BITS service account. The process path in 3 tells you which binary created it.
+- Evasion: an attacker who calls the BITS COM API from a signed binary may not leave a distinctive `processPath`, and job titles can be spoofed to look like real Windows jobs.
+- Evasion: BITS supports `NotifyCmdLine`, which runs a command when the job finishes. The execution is visible in Sysmon 1 as a child of `svchost.exe` or in Security 4688, and 64 records notify failure.
+- Evasion: this channel can be cleared like any other EVTX. A host with BITS activity in the job database but empty operational log is a gap worth a second look.
+
+## Pairs With
+
+- Sysmon 3 for the network connection to the URL host and port.
+- Sysmon 1 and Security 4688 for the creator process path and the notify command execution.
+- File $SI and $FN timestamps on the destination file to confirm when the file actually landed.

@@ -1,0 +1,80 @@
+---
+title: "Shadow Copy Deletion (VSS)"
+description: "Detect deletion of volume shadow copies and disabled recovery through commands and event logs."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0040 Impact"
+techniqueIds:
+  - T1490
+tags:
+  - impact
+  - ransomware
+  - vss
+  - dfir
+updated: "2026-12-30"
+---
+
+Find commands and events that show Volume Shadow Copies were deleted or recovery was disabled, which is the recovery sabotage step used before encryption under T1490.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| vssadmin | `vssadmin.exe delete shadows /all /quiet` |
+| wmic | `wmic shadowcopy delete` |
+| wbadmin | `wbadmin delete catalog -quiet` |
+| bcdedit | `bcdedit /set {default} recoveryenabled no` |
+| VSS service | `HKLM\SYSTEM\CurrentControlSet\Services\VSS\Start` |
+| VSS event source | `Application log VSS` |
+
+## What It Records
+
+- Security Event 4688 and Sysmon Event 1 with the full vssadmin or wbadmin command line.
+- Application Log VSS Event 8193 and 8194 for errors after deletion, and 8224 when the writer is not present.
+- System Event 7036 for Volume Shadow Copy and Microsoft Software Shadow Copy Provider service state changes.
+- bcdedit output or registry values showing recovery disabled.
+
+## How to Query
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4688} -MaxEvents 5000 -ErrorAction SilentlyContinue |
+  Where-Object { $_.Message -match 'vssadmin|shadowcopy|wbadmin|bcdedit.*recovery' } |
+  Select-Object TimeCreated, Message
+```
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='VSS'} -ErrorAction SilentlyContinue |
+  Select-Object -First 30 TimeCreated, Id, Message
+bcdedit /enum {default}
+```
+
+```powershell
+vssadmin list shadows
+```
+
+## Related Event Logs
+
+- Security Event ID 4688 (Process Creation) for vssadmin.exe or wbadmin.exe
+- Sysmon Event ID 1 (ProcessCreate) with the command line
+- System Event ID 7036 for VSS service stop or disable
+- Application log VSS Event IDs 8193, 8194, 8224, and 8230
+
+## Timestamps & Caveats
+
+- 4688 only records the command line if the audit policy is set to include it. Without that, check Sysmon 1.
+- Application log VSS events may be cleared by the ransomware or overwritten quickly.
+- vssadmin list shadows shows the current state. An empty list with recent 8193 errors is a strong signal.
+- Some backup products legitimately run shadow copy cleanup, so match the command line with unusual timing or parent process.
+
+## Lab Verification
+
+1. On WS-LAB01 in a disposable lab VM, create a restore point, then run `vssadmin delete shadows /all /quiet` as admin.
+2. Check Security 4688 or Sysmon 1 for the command line.
+3. Check Application for VSS events and run `vssadmin list shadows` to confirm the list is empty.
+
+## False Positives & Evasion
+
+- Backup software and disk cleanup tools delete old shadow copies on a schedule.
+- Admins sometimes disable recovery for performance in test systems.
+- Attackers use a renamed copy of vssadmin, run it through PowerShell, or use a signed driver to delete shadows directly.

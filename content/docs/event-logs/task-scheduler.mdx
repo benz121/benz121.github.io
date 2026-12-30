@@ -1,0 +1,143 @@
+---
+title: Task Scheduler Log
+description: Track task registration, triggers, and action launches using Microsoft-Windows-TaskScheduler/Operational events.
+os:
+  - windows
+category: event-logs
+channel: Microsoft-Windows-TaskScheduler/Operational
+tags:
+  - event-logs
+  - task-scheduler
+  - windows
+  - persistence
+updated: "2026-12-30"
+---
+
+Use the Task Scheduler operational log to find every scheduled task that was registered, triggered, or failed on the host. The timestamps in 106 and 140 pin down when a persistence mechanism arrived, and 129 gives the process ID the task actually launched so you can connect it to Sysmon 1.
+
+Task Scheduler history (events 106 through 332) is stored in this channel and needs to be enabled explicitly; the channel exists but is empty by default on Windows 7 and 2008 R2 and later. Check the channel record count before you treat an empty log as proof of no activity.
+
+## File Location & Enablement
+
+| Item | Value |
+| --- | --- |
+| Channel | `Microsoft-Windows-TaskScheduler/Operational` |
+| File | `C:\Windows\System32\winevt\Logs\Microsoft-Windows-TaskScheduler%4Operational.evtx` |
+| Security counterpart | `Security` carries 4698 (task created), 4702 (changed), 4699 (deleted) |
+| Enable history | `wevtutil sl Microsoft-Windows-TaskScheduler/Operational /e:true` |
+
+```powershell
+# Confirm the channel has records and is enabled
+Get-WinEvent -ListLog 'Microsoft-Windows-TaskScheduler/Operational' |
+  Select-Object LogName, IsEnabled, RecordCount
+
+# Enable history so it starts filling (requires restart or a new task run)
+wevtutil sl 'Microsoft-Windows-TaskScheduler/Operational' /e:true
+schtasks /run /tn 'Microsoft\Windows\TaskScheduler\Regular Maintenance'
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-TaskScheduler/Operational'; Id=107}
+```
+
+## When to Use It
+
+- Confirm an attacker-registered task from 106 and 140 against a specific user on `WS-LAB01` or `DC01.corp.local`.
+- Correlate the launch PID in 129 with Sysmon 1 or Security 4688 to see what binary fired (see the query below).
+- Find the task that launched `regsvr32` or `mshta` within the same window as a suspicious file on disk.
+- Spot a task delete or disable (141/142) that coincided with a lateral move.
+
+## Key Event IDs
+
+| Event ID | Meaning | Forensic value |
+| --- | --- | --- |
+| 100 | Task started | Run started; pairs with 129 on the same instance GUID |
+| 101 | Task start failed | Authentication or trigger condition failure |
+| 102 | Task completed | Run finished, result code in the message |
+| 103 | Action start failed | Specific sub-action in a multi-action task failed |
+| 104 | Logon failure | Task run in a user context failed to log on |
+| 106 | Task registered | Task was created, names the user context it will run under |
+| 107 | Time trigger fired | Scheduled trigger activated |
+| 108 | Event trigger fired | Event-based trigger activated |
+| 109 | Task registration trigger | Immediate or startup task registering |
+| 110 | User-triggered run | `schtasks /run` used |
+| 111 | Task terminated | Process killed before completion |
+| 118 | Computer startup trigger | `sc onstart` firing |
+| 119 | User logon trigger | `sc onlogon` firing |
+| 129 | Task launched a process | Task started a child process, shows PID to link to Sysmon |
+| 140 | Task updated | Scheduled task was modified, names the user context |
+| 141 | Task deleted or removed | Task was deleted or unregistered |
+| 142 | Task disabled | Task turned off, names user who did it |
+| 200 | Action started | Warm-up before 102 |
+| 201 | Action completed | Single action result, pairs with 201 per action |
+| 203 | Action failed to launch | Missing binary or bad path |
+| 332 | Task execution time exceeded | Task hit its `ExecutionTimeLimit` |
+
+## Example Forensic Queries
+
+```powershell
+# Helper: read named EventData fields
+function Get-TSData([System.Diagnostics.Eventing.Reader.EventRecord]$evt) {
+  $h = @{}
+  foreach ($d in ([xml]$evt.ToXml()).Event.EventData.Data) { $h[$d.Name] = $d.'#text' }
+  $h
+}
+
+# All task creations from one user, newest first
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-TaskScheduler/Operational'; Id=106; StartTime=(Get-Date).AddDays(-14)} |
+  ForEach-Object { $d = Get-TSData $_; [pscustomobject]@{ Time=$_.TimeCreated
+    Task=$d.TaskName; User=$d.UserContext; InstanceId=$d.InstanceId } }
+```
+
+```powershell
+# Finds and failures across the window for one binary name
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-TaskScheduler/Operational'; Id=100,102,103,200,201,203,129; StartTime=(Get-Date).AddDays(-3)} |
+  ForEach-Object { $d = Get-TSData $_; if ($d.TaskName -match 'mshta|regsvr32|rundll32|bitsadmin|cscript') {
+    [pscustomobject]@{ Time=$_.TimeCreated; Id=$_.Id; Task=$d.TaskName
+      User=$d.UserContext; InstanceId=$d.InstanceId; Message=$d.TaskName } }
+```
+
+```powershell
+# Take the PID from event 129 for one task instance and find the Sysmon process record
+$taskPid = 4321
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysmon/Operational'; Id=1} |
+  ForEach-Object { $d = Get-TSData $_; if ($d.ProcessId -eq "$taskPid") {
+    [pscustomobject]@{ Time=$_.TimeCreated; Image=$d.Image; Cmd=$d.CommandLine
+      Parent=$d.ParentImage; PID=$d.ProcessId } } }
+```
+
+```powershell
+# Quick XPath with wevtutil, then full export for EvtxECmd
+wevtutil qe 'Microsoft-Windows-TaskScheduler/Operational' /c:50 /f:text
+wevtutil epl 'Microsoft-Windows-TaskScheduler/Operational' C:\Evidence\evtx\TaskScheduler.evtx
+EvtxECmd.exe -f C:\Evidence\evtx\TaskScheduler.evtx --csv C:\Evidence\out --csvf task-scheduler.csv
+```
+
+## Lab Check
+
+1. On `WS-LAB01`, enable task history and create a task:
+
+```powershell
+wevtutil sl 'Microsoft-Windows-TaskScheduler/Operational' /e:true
+schtasks /create /tn 'Lab\TestTask' /tr 'powershell.exe -NoProfile -Command Write-Host test' /sc daily /st 12:00
+schtasks /run /tn 'Lab\TestTask'
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-TaskScheduler/Operational'; Id=106,107,110,100,129,102} |
+  Where-Object { $_.Message -match 'TestTask' } | Select-Object TimeCreated, Id, Message
+```
+
+2. Compare the PID from 129 against the PowerShell process you see after `schtasks /run`, and confirm the chain: 106 (create), 110 (trigger by user), 100 (task started), 129 (process launched), 102 (task completed).
+
+3. Sweep 129 across a second window to confirm that only your test generated events at that exact time.
+
+## False Positives & Evasion Notes
+
+- 106 fires for every legitimate Windows Update, Defender definition update, and pre-installed OEM task. Do not treat volume alone as signal.
+- 118 and 119 trigger for every startup and logon, so they are constant noise on active servers. Combine with the task name itself to hunt.
+- Evasion: after an attacker removes a task (141), there is no task left to inspect, only the 141 event itself. Search the entire log for the task name rather than just matching on the folder.
+- Evasion: disabling history or running `wevtutil cl '...TaskScheduler/Operational'` with admin rights clears the operational log without a 1102 in Security. Pair Task Scheduler history gaps with the presence of 106 events.
+- Evasion: some loaders run a task, then immediately delete it, so the 102 completion event may never appear. Hunting by 100 alone misses tasks that error out immediately.
+- Evasion: a renamed binary inside the task action hides from string-match queries on the task name. Search by process name or the PID in 129, not just by the task folder.
+
+## Pairs With
+
+- Security 4688 and 4698 for the full task lifecycle.
+- Sysmon 1 for parent process and around 129 PID.
+- PowerShell 4104 when the task command is a `-enc` block.
+- System 6005 on the same host to anchor the window to a reboot.

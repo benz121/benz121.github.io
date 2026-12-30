@@ -1,0 +1,28 @@
+---
+title: "13 Exfiltration"
+description: "Windows artifacts for removable media and cloud sync paths mapped to TA0010."
+os:
+  - windows
+category: mitre-attack
+tags:
+  - mitre-attack
+  - exfiltration
+  - dfir
+updated: "2026-12-30"
+---
+
+Exfiltration (TA0010) over Windows hosts usually goes out by removable USB storage or through a cloud sync client already installed. Both leave setup and usage traces that survive file deletion.
+The two pages cover the device-level evidence: USB storage entries, mount points, and the file activity of sync clients on this host.
+
+## Artifact Pages
+
+| Page | What it covers |
+| --- | --- |
+| [usb-device-artifacts](usb-device-artifacts) | USBSTOR, MountedDevices, setupapi, and volume history for T1052.001. |
+| [cloud-sync-client-artifacts](cloud-sync-client-artifacts) | OneDrive, Dropbox, and Drive sync databases, logs, and sync folders for T1567.002. |
+
+## Triage Order
+
+1. Read USBSTOR and MountedDevices for storage devices and their serial numbers.
+2. Check setupapi.dev.log for the device arrival time.
+3. List cloud sync client folders and review the sync client logs for upload activity after sensitive files were touched.

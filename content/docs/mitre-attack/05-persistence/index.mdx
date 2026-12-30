@@ -1,0 +1,32 @@
+---
+title: "05 Persistence"
+description: "Windows autostart and persistence artifacts mapped to TA0003."
+os:
+  - windows
+category: mitre-attack
+tags:
+  - mitre-attack
+  - persistence
+  - dfir
+updated: "2026-12-30"
+---
+
+Persistence (TA0003) covers the places Windows runs code at logon, boot, or on a trigger. The pages here cover the common Windows ones: Run keys, scheduled tasks, Startup folders, services, WMI subscriptions, and IFEO debuggers.
+Check all six even if the case started from one. Attackers often drop a second mechanism, and a scheduled task is easy to miss when you only read Run keys.
+
+## Artifact Pages
+
+| Page | What it covers |
+| --- | --- |
+| [registry-run-keys](registry-run-keys) | Run and RunOnce keys under HKLM and HKCU, T1547.001. |
+| [scheduled-tasks](scheduled-tasks) | Task XML files and TaskScheduler events, T1053.005. |
+| [startup-folders](startup-folders) | Startup folders for all users and per user, T1547.001. |
+| [windows-services](windows-services) | Service registry keys, binPath, and Service Control Manager events, T1543.003. |
+| [wmi-event-subscriptions](wmi-event-subscriptions) | EventFilter, EventConsumer, and __FilterToConsumerBinding in root\subscription, T1546.003. |
+| [ifeo-debugger](ifeo-debugger) | Image File Execution Options Debugger values used for silent execution, T1546.012. |
+
+## Triage Order
+
+1. Export the SOFTWARE and SYSTEM hives and each NTUSER.DAT, then parse with RECmd.
+2. List Startup folders and Task Scheduler XML for all users, including S-1-5-18 and S-1-5-19.
+3. Check root\subscription WMI classes and IFEO Debugger values for unexpected command lines.

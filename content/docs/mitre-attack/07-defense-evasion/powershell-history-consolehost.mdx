@@ -1,0 +1,76 @@
+---
+title: "PowerShell History and ConsoleHost Settings"
+description: "Read PSReadLine history and ConsoleHost registry settings to recover PowerShell commands and detect console hiding."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0005 Defense Evasion"
+techniqueIds:
+  - T1059.001
+tags:
+  - defense-evasion
+  - powershell
+  - history
+  - dfir
+updated: "2026-12-30"
+---
+
+Recover PowerShell commands typed by an interactive user from PSReadLine history, and check ConsoleHost settings that hide the console window during T1059.001 activity.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| PSReadLine history | `C:\Users\alice\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt` |
+| PowerShell 7 history | `C:\Users\alice\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\*_history.txt` |
+| ConsoleHost key | `HKCU\Software\Microsoft\PowerShell\3\PowerShellEngine or HKCU\Console` |
+| Console window setting | `HKCU\Console\WindowSize, HKCU\Console\HistoryBufferSize` |
+| Script block logs | `Microsoft-Windows-PowerShell/Operational Event ID 4104` |
+
+## What It Records
+
+- Command lines from ConsoleHost_history.txt, in order, with no timestamps by default.
+- PSReadLine history file creation and last write times.
+- HKCU\Console values changed by tools that hide or resize the PowerShell window, and `HKCU\Software\Microsoft\PowerShell` policy keys.
+- Script block text in Event ID 4104, including the script block ID for deduplication.
+
+## How to Query
+
+```powershell
+Get-Content "C:\Users\alice\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt" -Tail 100
+```
+
+```powershell
+reg query "HKCU\Console" /s
+Get-ChildItem "C:\Users\*\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine" -ErrorAction SilentlyContinue |
+  Select-Object FullName, Length, LastWriteTime
+```
+
+```powershell
+EvtxECmd.exe -f "C:\Cases\WS-LAB01\Microsoft-Windows-PowerShell%4Operational.evtx" --csv C:\Cases --csvf ps-operational.csv
+```
+
+## Related Event Logs
+
+- Microsoft-Windows-PowerShell/Operational Event ID 4104 (Script Block Logging)
+- Microsoft-Windows-PowerShell/Operational Event ID 4103 (Module Logging)
+- Windows PowerShell Classic Event ID 400 and 600 in the Windows PowerShell log
+
+## Timestamps & Caveats
+
+- PSReadLine history is only written for interactive sessions. Non-interactive `powershell -Command` and scripts run by scheduled tasks leave nothing here.
+- History has no timestamps. Use the file LastWriteTime and 4104 event times for ordering.
+- Attackers can delete the history file or set `-HistorySaveStyle SaveNothing`, so check for the file's absence.
+- 4104 requires Script Block Logging to be enabled by policy, which is off by default on clients.
+
+## Lab Verification
+
+1. On WS-LAB01 as alice, open PowerShell and run `Get-Process | Select-Object -First 1`.
+2. Close and reopen PowerShell, then read ConsoleHost_history.txt and confirm the command is present.
+3. Check Windows PowerShell Operational for Event ID 4104 if Script Block Logging is enabled.
+
+## False Positives & Evasion
+
+- Admins and help desk staff use PowerShell heavily, so the history is often full of legitimate commands.
+- Module imports and profile scripts may populate the history with startup text.
+- Attackers run a download cradle in memory, clear history with Clear-History or Remove-Item, or use encoded commands that appear only in 4104.

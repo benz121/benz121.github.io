@@ -1,0 +1,74 @@
+---
+title: "Clipboard and Screenshot Staging"
+description: "Find clipboard history, screenshot files, and staging folders used to collect data."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0009 Collection"
+techniqueIds:
+  - T1115
+tags:
+  - collection
+  - clipboard
+  - screenshots
+  - dfir
+updated: "2026-12-30"
+---
+
+Find files and registry traces that show clipboard data was collected or screenshots were taken and saved. This covers T1115 and the staging step before exfiltration.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Clipboard history | `C:\Users\alice\AppData\Local\Microsoft\Windows\Clipboard\History\*` |
+| Clipboard registry | `HKCU\Software\Microsoft\Clipboard` |
+| Screenshots folder | `C:\Users\alice\Pictures\Screenshots\*` |
+| Snipping Tool autosave | `C:\Users\alice\AppData\Local\Packages\Microsoft.ScreenSketch_*\TempState\*` |
+| Staging folder | `C:\Users\Public\, C:\Windows\Temp\*, C:\ProgramData\*` |
+
+## What It Records
+
+- Clipboard history files: each entry is stored separately, and Windows keeps only the last 25 items.
+- Screenshot image files with PNG, JPG, or BMP extensions and their creation times.
+- Snipping Tool autosaved PNGs in the package TempState folder.
+- Staging folders under AppData\Local\Temp with small text or document files collected together.
+
+## How to Query
+
+```powershell
+Get-ChildItem "C:\Users\alice\AppData\Local\Microsoft\Windows\Clipboard\History" -Force -ErrorAction SilentlyContinue |
+  Select-Object Name, Length, CreationTime, LastWriteTime
+Get-ChildItem C:\Users\alice\Pictures, C:\Users\alice\AppData\Local\Temp -Recurse -Include *.png,*.jpg,*.bmp -ErrorAction SilentlyContinue |
+  Sort-Object CreationTime -Descending | Select-Object -First 30 FullName, Length, CreationTime
+```
+
+```powershell
+Get-WinEvent -LogName "Microsoft-Windows-Sysmon/Operational" |
+  Where-Object { $_.Id -eq 11 -and $_.Message -match '\.png|\.jpg|\.bmp' } |
+  Select-Object -First 20 TimeCreated, Message
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 11 (FileCreate) for screenshot and staging files
+- Security Event ID 4688 (Process Creation) for SnippingTool.exe, ScreenClippingHost.exe, or SnippingTool
+- Microsoft-Windows-ClipboardHistory or Windows Runtime logs if enabled
+
+## Timestamps & Caveats
+
+- Clipboard history is per user and only exists if the Windows clipboard history feature is turned on.
+- Windows 11 and Windows Server builds differ. Older builds do not have the `Clipboard\History` folder at all.
+- Screenshots taken with PrtScn on some builds are not saved as files. A capture tool run by an attacker may leave only a process event.
+
+## Lab Verification
+
+1. On WS-LAB01 as alice, open Snipping Tool, capture the screen, and save to `C:\Users\Public\shot.png`.
+2. Copy some text with Win+V enabled to fill clipboard history.
+3. Run the file listing query and confirm both the snapshot and the clipboard entry files appear.
+
+## False Positives & Evasion
+
+- Users take screenshots for tickets and messages all the time.
+- Clipboard history fills with normal copied text.
+- Attackers use a PowerShell one-liner to grab the clipboard or capture the screen with Graphics.CopyFromScreen, which writes no file unless they save one.

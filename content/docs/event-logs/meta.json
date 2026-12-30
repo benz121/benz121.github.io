@@ -1,0 +1,16 @@
+{
+  "title": "Windows Event Logs",
+  "pages": [
+    "index",
+    "security",
+    "sysmon",
+    "system",
+    "application",
+    "powershell",
+    "task-scheduler",
+    "defender",
+    "rdp-terminal-services",
+    "bits-client",
+    "wmi-activity"
+  ]
+}

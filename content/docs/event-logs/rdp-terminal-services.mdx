@@ -1,0 +1,142 @@
+---
+title: RDP Terminal Services Log
+description: Build an RDP session timeline with source address, account, and disconnect reasons from LocalSessionManager events.
+os:
+  - windows
+category: event-logs
+channel: Microsoft-Windows-TerminalServices-LocalSessionManager/Operational
+tags:
+  - event-logs
+  - rdp
+  - windows
+  - lateral-movement
+updated: "2026-12-30"
+---
+
+Use the LocalSessionManager operational log to see who connected over Remote Desktop, from where, and when the session ended. Events 21, 22, 24, and 25 carry the account, the `SessionID`, and the source `Address` fields, so a single channel gives you a full session bracket.
+
+The log is enabled by default. It only records incoming interactive RDP sessions on this host; for connection attempts that fail before authentication, check `Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational` 1149, which is outside the scope of this guide.
+
+## File Location & Enablement
+
+| Item | Value |
+| --- | --- |
+| Channel | `Microsoft-Windows-TerminalServices-LocalSessionManager/Operational` |
+| File | `C:\Windows\System32\winevt\Logs\Microsoft-Windows-TerminalServices-LocalSessionManager%4Operational.evtx` |
+| Security counterpart | `Security` 4624 Logon Type 10 and 4625, with source IP and user |
+| Companion channel | `Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational` (1149) for inbound network attempts |
+
+```powershell
+Get-WinEvent -ListLog 'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational' |
+  Select-Object LogName, IsEnabled, RecordCount
+
+# Enable RDP on a lab host if it is not already on
+Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
+Get-NetFirewallRule -DisplayGroup 'Remote Desktop' | Enable-NetFirewallRule
+```
+
+## When to Use It
+
+- Confirm that `alice` or `svc_backup` connected over RDP to `WS-LAB01`, and when.
+- Pair the source `Address` with a logon in Security 4624 Type 10.
+- Spot a disconnected session that was kept alive and reconnected from a different source.
+- Narrow a lateral movement window around a specific source IP.
+
+## Key Event IDs
+
+| Event ID | Meaning | Forensic value |
+| --- | --- | --- |
+| 21 | Session logon succeeded | Account, SessionID, source Address |
+| 22 | Shell start notification | Confirms the desktop shell started, session fully usable |
+| 23 | Session logoff succeeded | Clean end of the session |
+| 24 | Session disconnected | Session left alive, not logged off |
+| 25 | Session reconnection succeeded | Reconnect to a still-live session, source may change |
+| 39 | Session arbitration began | Internal state machine, not an auth event |
+| 40 | Session disconnected with reason code | Code explains why, useful with 24 |
+| 41 | Session arbitration started | Pairs with 39/42 around a session start |
+
+## Event Field Layout
+
+The four UserData fields share one shape across 21, 22, 24, and 25:
+
+| Field | Content | Example |
+| --- | --- | --- |
+| `User` | Account, `DOMAIN\user` or `HOST\user` | `CORP\alice` |
+| `SessionID` | Terminal Services session number | `3` |
+| `Address` | Source network address or literal `LOCAL` | `10.0.0.25` or `LOCAL` |
+
+Events 23 and 24 carry `User` and `SessionID` in the XML; 23 does not carry a source address. `LOCAL` means the session came from the console, not over RDP.
+
+## Example Forensic Queries
+
+```powershell
+# Normalize the whole RDP timeline for the last 7 days
+$names = @{ 21='logon'; 22='shell'; 23='logoff'; 24='disconnect'; 25='reconnect' }
+Get-WinEvent -FilterHashtable @{
+  LogName='Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'
+  Id=21,22,23,24,25; StartTime=(Get-Date).AddDays(-7) } |
+  ForEach-Object {
+    $x = ([xml]$_.ToXml()).Event.UserData.EventXML
+    [pscustomobject]@{ Time=$_.TimeCreated; Event=$names[[int]$_.Id]; User=$x.User
+      SessionID=$x.SessionID; Address=$x.Address } } |
+  Sort-Object Time | Format-Table -AutoSize
+```
+
+```powershell
+# Connections from one source IP, filtered from the raw stream
+Get-WinEvent -FilterHashtable @{
+  LogName='Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'
+  Id=21,24,25 } |
+  ForEach-Object {
+    $x = ([xml]$_.ToXml()).Event.UserData.EventXML
+    if ($x.Address -eq '10.0.0.25') {
+      [pscustomobject]@{ Time=$_.TimeCreated; Id=$_.Id; User=$x.User
+        Session=$x.SessionID; Address=$x.Address } } }
+```
+
+```powershell
+# Disconnect reason codes, paired with the source session
+Get-WinEvent -FilterHashtable @{
+  LogName='Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'; Id=40 } |
+  Select-Object TimeCreated, Message -First 50
+```
+
+```powershell
+# Full export plus EvtxECmd parse (address is a map column in the XML)
+wevtutil epl 'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational' C:\Evidence\evtx\RDP-LSM.evtx
+EvtxECmd.exe -f C:\Evidence\evtx\RDP-LSM.evtx --csv C:\Evidence\out --csvf rdp-lsm.csv
+```
+
+## Lab Check
+
+1. From a second host at `10.0.0.25`, RDP into `WS-LAB01` as `CORP\alice`.
+2. On `WS-LAB01`, confirm 21 and 22 with that source address and SessionID:
+
+```powershell
+Get-WinEvent -FilterHashtable @{
+  LogName='Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'; Id=21,22,24,25 } |
+  ForEach-Object {
+    $x = ([xml]$_.ToXml()).Event.UserData.EventXML
+    [pscustomobject]@{ Time=$_.TimeCreated; Id=$_.Id; User=$x.User
+      Session=$x.SessionID; Address=$x.Address } }
+```
+
+3. Disconnect the RDP client without logging off, confirm 24 fires. Reconnect from the same host, confirm 25 fires with the same `SessionID`.
+4. Log off and confirm 23 fires for that `SessionID`.
+
+## False Positives & Evasion Notes
+
+- Console sessions log as `LOCAL`; seeing `LOCAL` in the Address field is not suspicious, it is the normal console path.
+- `svc_backup`, EDR remote consoles, and admin jump hosts generate repeated 21/23 pairs. Baseline the normal source addresses for each account.
+- 24 without 23 is normal: many users disconnect at end of day. It is only suspicious when a 25 later comes from a new address.
+- Evasion: RDP from a jump box ERD shows the jump box IP, not the real client. Correlate a VPN or firewall log upstream.
+- Evasion: RDP through a proxy or SOCKS tunnel records the proxy source here; the original client is not in this channel.
+- Evasion: this log does not record failed RDP auth attempts. For brute force you need Security 4625 (Logon Type 10) or RemoteConnectionManager 1149.
+- Evasion: an attacker who clears this channel with `wevtutil cl` leaves gaps in the 21-25 sequence on an otherwise busy host. Look for 6005/6006 in System nearby and check Security 4624 Type 10 at the same time.
+
+## Pairs With
+
+- Security 4624 (Logon Type 10) and 4625 for failed attempts.
+- `Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational` 1149 for pre-auth source IPs.
+- Sysmon 1 for processes spawned inside the RDP session.
+- `Microsoft-Windows-TerminalServices-RDPClient/Operational` on the client host when you have the client's EVTX instead of the server's.

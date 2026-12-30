@@ -1,0 +1,80 @@
+---
+title: "LSASS Dump Artifacts"
+description: "Detect LSASS memory dumps through dump files, Sysmon process access, and minidump traces."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0006 Credential Access"
+techniqueIds:
+  - T1003.001
+tags:
+  - credential-access
+  - lsass
+  - memory
+  - dfir
+updated: "2026-12-30"
+---
+
+Find evidence that lsass.exe memory was read or dumped. Tools such as ProcDump, Task Manager, or custom loaders leave dump files, process access events, and crash dump entries under T1003.001.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Common dump files | `C:\Users\Public\*, C:\Windows\Temp\*, C:\Users\alice\AppData\Local\Temp\*.dmp` |
+| Named dump names | `lsass.dmp, lsass.DMP, debug.bin, 1.dmp` |
+| Windows Error Reporting | `C:\ProgramData\Microsoft\Windows\WER\ReportArchive\*` |
+| CrashDumps | `C:\Users\alice\AppData\Local\CrashDumps` |
+| Minidump folder | `C:\Windows\Minidump\` |
+
+## What It Records
+
+- Dump file names (`lsass.dmp`, `.mdmp`), size, and creation time. An LSASS dump is tens of MB or more.
+- Sysmon Event 10 (ProcessAccess) where TargetImage is lsass.exe and GrantedAccess is 0x1010 or 0x1FFFFF.
+- Sysmon Event 11 for the dump file, with the creating process.
+- 4688 or Sysmon 1 for procdump.exe, comsvcs.dll MiniDump, or rundll32.
+
+## How to Query
+
+```powershell
+Get-ChildItem C:\Users, C:\Windows\Temp, C:\ProgramData -Recurse -Include *.dmp,*.mdmp -ErrorAction SilentlyContinue |
+  Select-Object FullName, Length, CreationTime | Sort-Object CreationTime -Descending
+```
+
+```powershell
+Get-WinEvent -LogName "Microsoft-Windows-Sysmon/Operational" |
+  Where-Object { $_.Id -eq 10 -and $_.Message -match 'lsass\.exe' } |
+  Select-Object TimeCreated, Message
+```
+
+```powershell
+Get-WinEvent -LogName "Microsoft-Windows-Sysmon/Operational" |
+  Where-Object { $_.Id -eq 1 -and $_.Message -match 'comsvcs\.dll|procdump|MiniDump' } |
+  Select-Object TimeCreated, Message
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 10 (ProcessAccess) against lsass.exe
+- Sysmon Event ID 1 (ProcessCreate) for procdump.exe or rundll32 comsvcs.dll MiniDump
+- Security Event ID 4688 (Process Creation) and 4663 (Object Access)
+- Microsoft-Windows-WER or Application Error logs for a crash dump
+
+## Timestamps & Caveats
+
+- Sysmon Event 10 is very noisy. Filter by GrantedAccess masks for lsass.exe and by callers that are not security products.
+- Task Manager's `Create dump file` also creates an lsass dump and is a common technique, so check the parent process.
+- Dump files can be compressed, renamed, or deleted. USN journal and MFT may still hold the name if the folder was on the system volume.
+- LSASS protection (Credential Guard or RunAsPPL) blocks many dump paths but not all.
+
+## Lab Verification
+
+1. On WS-LAB01 as admin in a lab VM, run `rundll32.exe C:\Windows\System32\comsvcs.dll MiniDump <LSASS PID> C:\Users\Public\lsass.dmp full`.
+2. Run the file listing query and confirm lsass.dmp with a large size and the expected time.
+3. Check Sysmon Event 10 and Event 1 for the access and the rundll32 command line.
+
+## False Positives & Evasion
+
+- Some EDR and AV products read LSASS memory for scanning, so check the ProcessId matches a known security binary.
+- Windows Error Reporting creates crash dumps of other processes under CrashDumps.
+- Attackers use direct syscalls to avoid Event 10, or dump to a file with a random name in a temp folder.

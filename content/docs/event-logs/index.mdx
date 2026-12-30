@@ -1,0 +1,122 @@
+---
+title: Windows Event Logs
+description: Core 10 Windows Event Log channels for DFIR triage, with key Event IDs, queries, and lab checks.
+os:
+  - windows
+category: event-logs
+tags:
+  - event-logs
+  - windows
+  - dfir
+updated: "2026-12-30"
+---
+
+Use this section to triage a Windows host from its EVTX files. Each guide lists the log file path, how to confirm the channel is enabled, the Event IDs that carry investigative weight, and copy-pasteable queries for `Get-WinEvent`, `wevtutil`, and `EvtxECmd`.
+
+Start with Security and System for authentication and service context, add Sysmon for process lineage, then pull the task-specific channels (PowerShell, Task Scheduler, Defender, RDP, BITS, WMI) around the same time window.
+
+## Channel Overview
+
+| Guide | Channel | Default state | Best forensic use |
+| --- | --- | --- | --- |
+| [Security](/docs/event-logs/security) | `Security` | On, but detail depends on audit policy | Logons, privilege use, process creation, account and log clearing |
+| [Sysmon](/docs/event-logs/sysmon) | `Microsoft-Windows-Sysmon/Operational` | Off until Sysmon is installed | Process creation with hashes, network, registry, and image loads |
+| [System](/docs/event-logs/system) | `System` | On | Service installs, driver loads, boot and shutdown, log service changes |
+| [Application](/docs/event-logs/application) | `Application` | On | Application crashes, MSI installs, AV and third-party service events |
+| [PowerShell](/docs/event-logs/powershell) | `Microsoft-Windows-PowerShell/Operational` | On, script block logging needs policy | Script blocks, module loads, engine start and stop |
+| [Task Scheduler](/docs/event-logs/task-scheduler) | `Microsoft-Windows-TaskScheduler/Operational` | On | Task registration, action launch, and task result codes |
+| [Defender](/docs/event-logs/defender) | `Microsoft-Windows-Windows Defender/Operational` | On | Detections, quarantines, exclusions, and protection state changes |
+| [RDP Terminal Services](/docs/event-logs/rdp-terminal-services) | `Microsoft-Windows-TerminalServices-LocalSessionManager/Operational` | On | RDP logon, disconnect, reconnect, and source address per session |
+| [BITS Client](/docs/event-logs/bits-client) | `Microsoft-Windows-Bits-Client/Operational` | On | Background transfer jobs, source URLs, and destination paths |
+| [WMI Activity](/docs/event-logs/wmi-activity) | `Microsoft-Windows-WMI-Activity/Operational` | On | WMI queries, provider loads, and permanent event subscriptions |
+
+## Log File Locations
+
+All channels write to `C:\Windows\System32\winevt\Logs\`.
+
+| Channel | EVTX file |
+| --- | --- |
+| `Security` | `Security.evtx` |
+| `Microsoft-Windows-Sysmon/Operational` | `Microsoft-Windows-Sysmon%4Operational.evtx` |
+| `System` | `System.evtx` |
+| `Application` | `Application.evtx` |
+| `Microsoft-Windows-PowerShell/Operational` | `Microsoft-Windows-PowerShell%4Operational.evtx` |
+| `Microsoft-Windows-TaskScheduler/Operational` | `Microsoft-Windows-TaskScheduler%4Operational.evtx` |
+| `Microsoft-Windows-Windows Defender/Operational` | `Microsoft-Windows-Windows Defender%4Operational.evtx` |
+| `Microsoft-Windows-TerminalServices-LocalSessionManager/Operational` | `Microsoft-Windows-TerminalServices-LocalSessionManager%4Operational.evtx` |
+| `Microsoft-Windows-Bits-Client/Operational` | `Microsoft-Windows-Bits-Client%4Operational.evtx` |
+| `Microsoft-Windows-WMI-Activity/Operational` | `Microsoft-Windows-WMI-Activity%4Operational.evtx` |
+
+## Quick Collection Commands
+
+Run these on the host, or against a mounted image with a local path.
+
+```powershell
+# List every selected channel with record count and enabled state
+Get-WinEvent -ListLog Security, System, Application,
+  'Microsoft-Windows-PowerShell/Operational',
+  'Microsoft-Windows-TaskScheduler/Operational',
+  'Microsoft-Windows-Windows Defender/Operational',
+  'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational',
+  'Microsoft-Windows-Bits-Client/Operational',
+  'Microsoft-Windows-WMI-Activity/Operational' |
+  Select-Object LogName, IsEnabled, RecordCount, FileSize, LastWriteTime
+```
+
+```powershell
+# Copy the live EVTX files to an evidence folder before triage
+$channels = 'Security','System','Application','Microsoft-Windows-PowerShell%4Operational',
+  'Microsoft-Windows-TaskScheduler%4Operational','Microsoft-Windows-Windows Defender%4Operational',
+  'Microsoft-Windows-TerminalServices-LocalSessionManager%4Operational',
+  'Microsoft-Windows-Bits-Client%4Operational','Microsoft-Windows-WMI-Activity%4Operational'
+New-Item -ItemType Directory -Force C:\Evidence\evtx | Out-Null
+foreach ($name in $channels) {
+  Copy-Item "C:\Windows\System32\winevt\Logs\$name.evtx" C:\Evidence\evtx -ErrorAction SilentlyContinue
+}
+```
+
+## Build a Combined Timeline
+
+Parse every EVTX in one pass, then sort by time.
+
+```powershell
+# EvtxECmd parses a folder and writes one CSV per file
+EvtxECmd.exe -d C:\Evidence\evtx --csv C:\Evidence\out --csvf all.csv
+```
+
+```powershell
+# PowerShell timeline across the selected channels for one 30 minute window
+$start = Get-Date '2026-12-29 09:00:00'
+$end = Get-Date '2026-12-29 09:30:00'
+$logs = 'Security','System','Application','Microsoft-Windows-PowerShell/Operational',
+  'Microsoft-Windows-TaskScheduler/Operational','Microsoft-Windows-Bits-Client/Operational'
+Get-WinEvent -FilterHashtable @{LogName=$logs; StartTime=$start; EndTime=$end} -ErrorAction SilentlyContinue |
+  Sort-Object TimeCreated |
+  Select-Object TimeCreated, LogName, Id, ProviderName, RecordId |
+  Export-Csv C:\Evidence\timeline.csv -NoTypeInformation
+```
+
+## Lab Check
+
+Confirm all 10 channels exist before you rely on them.
+
+```powershell
+Get-WinEvent -ListLog * -ErrorAction SilentlyContinue |
+  Where-Object { $_.LogName -in @(
+    'Security','System','Application','Microsoft-Windows-Sysmon/Operational',
+    'Microsoft-Windows-PowerShell/Operational','Microsoft-Windows-TaskScheduler/Operational',
+    'Microsoft-Windows-Windows Defender/Operational',
+    'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational',
+    'Microsoft-Windows-Bits-Client/Operational','Microsoft-Windows-WMI-Activity/Operational') } |
+  Select-Object LogName, IsEnabled, RecordCount
+```
+
+On `WS-LAB01` and `DC01.corp.local`, confirm each query in the individual guides returns at least one row after you generate the matching activity.
+
+## Gaps and Tampering
+
+- Channels cleared: look for Security 1102 and System 104 on the same host within minutes.
+- Audit policy weakened: 4719 records changes to the audit policy itself.
+- PowerShell logging off: the absence of 4104 across a busy session is a lead, verify against policy.
+- Sysmon missing or reconfigured: check for the service install and the Sysmon configuration registry value.
+- EVTX deletion outside the event log: the log service does not always record a selective file delete, compare file $SI and $FN timestamps on the EVTX files.

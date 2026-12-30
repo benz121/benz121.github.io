@@ -1,0 +1,74 @@
+---
+title: "Recent Files and Jump Lists"
+description: "Read RecentDocs, Recent LNK files, and jump lists to see which files were opened per user."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0007 Discovery"
+techniqueIds:
+  - T1083
+tags:
+  - discovery
+  - recent
+  - jumplist
+  - dfir
+updated: "2026-12-30"
+---
+
+List the files a user opened from Explorer, Office, or taskbar apps using RecentDocs, Recent LNK files, and jump lists, to show what the attacker touched during T1083.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| RecentDocs | `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\RecentDocs` |
+| Recent LNKs | `C:\Users\alice\AppData\Roaming\Microsoft\Windows\Recent\*.lnk` |
+| AutomaticDestinations | `C:\Users\alice\AppData\Roaming\Microsoft\Windows\Recent\AutomaticDestinations\*.automaticDestinations-ms` |
+| CustomDestinations | `C:\Users\alice\AppData\Roaming\Microsoft\Windows\Recent\CustomDestinations\*.customDestinations-ms` |
+
+## What It Records
+
+- RecentDocs: file name, shell item with path, and MRU position per extension key.
+- Recent LNK: target path, arguments, and file timestamps.
+- Jump lists: destination entries (files or custom categories) and access timestamps.
+- AppID mapping from AutomaticDestinations file name to the application that owns it.
+
+## How to Query
+
+```powershell
+JLECmd.exe -d "C:\Cases\WS-LAB01\Users\alice\AppData\Roaming\Microsoft\Windows\Recent" --csv C:\Cases --csvf jumplists.csv
+```
+
+```powershell
+LECmd.exe -d "C:\Cases\WS-LAB01\Users\alice\AppData\Roaming\Microsoft\Windows\Recent" --csv C:\Cases --csvf recent-lnk.csv
+```
+
+```powershell
+reg load HKLM\LabNT C:\Cases\WS-LAB01\Users\alice\NTUSER.DAT
+reg query "HKLM\LabNT\Software\Microsoft\Windows\CurrentVersion\Explorer\RecentDocs" /s
+reg unload HKLM\LabNT
+```
+
+## Related Event Logs
+
+- Security Event ID 4688 (Process Creation) for the app that opened the file
+- Sysmon Event ID 1 (ProcessCreate)
+- Office or application operational logs for document open events
+
+## Timestamps & Caveats
+
+- Jump list timestamps come in UTC and may include the app launch time rather than the file open time.
+- CustomDestinations files often lack timestamps.
+- RecentDocs is per user and only covers files opened through Explorer or standard dialogs. Office stores its own MRUs under its versioned registry keys.
+
+## Lab Verification
+
+1. On WS-LAB01 as alice, open `C:\Users\Public\labtime.txt` in Notepad from Explorer.
+2. Run the JLECmd and LECmd commands against alice's Recent folder.
+3. Confirm labtime.txt appears in both a jump list and a Recent LNK, and check RecentDocs for the extension key.
+
+## False Positives & Evasion
+
+- All normal user file access appears here, so the useful signal is the unusual path or timing.
+- Windows and Office populate MRU entries for their own recent files.
+- Attackers use cmd.exe or PowerShell to read files, which leaves no RecentDocs entry. Check Sysmon 1 or PowerShell logs instead.

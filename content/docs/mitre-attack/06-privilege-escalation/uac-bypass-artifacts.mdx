@@ -1,0 +1,70 @@
+---
+title: "UAC Bypass Artifacts"
+description: "Spot traces of UAC bypass via auto-elevated binaries, registry hijacks, and process lineage."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0004 Privilege Escalation"
+techniqueIds:
+  - T1548.002
+tags:
+  - privilege-escalation
+  - uac
+  - registry
+  - dfir
+updated: "2026-12-30"
+---
+
+Look for the files and registry keys that UAC bypass techniques toggle, such as the ms-settings or environment variable hijacks, and for auto-elevated binaries run from an unusual parent. This supports T1548.002.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| fodhelper ms-settings | `HKCU\Software\Classes\ms-settings\shell\open\command` |
+| sdclt | `HKCU\Software\Classes\Folder\shell\open\command` |
+| computerdefaults | `HKCU\Software\Classes\ms-settings\shell\open\command` |
+| Environment variable | `HKCU\Environment\windir or HKCU\Environment\UserInitMprLogonScript` |
+| Auto-elevated binaries | `C:\Windows\System32\fodhelper.exe, sdclt.exe, computerdefaults.exe, eventvwr.exe` |
+
+## What It Records
+
+- (Default) value under a hijacked Classes key, which holds the attacker command line.
+- Environment variables set under HKCU\Environment that change a path used by an elevated process.
+- Process lineage: an elevated binary such as fodhelper.exe with a parent of explorer.exe or a script host.
+- Event 4688 integrity level or Sysmon integrity level on the child process if available.
+
+## How to Query
+
+```powershell
+reg query "HKCU\Software\Classes\ms-settings\shell\open\command" /s
+reg query "HKCU\Environment" /s
+Get-WinEvent -LogName "Microsoft-Windows-Sysmon/Operational" |
+  Where-Object { $_.Id -eq 1 -and $_.Message -match "fodhelper|sdclt|computerdefaults" } |
+  Select-Object -First 20 TimeCreated, Message
+```
+
+## Related Event Logs
+
+- Security Event ID 4688 (Process Creation) with the parent and integrity level
+- Sysmon Event ID 1 (ProcessCreate) for auto-elevated binary with unusual parent
+- Sysmon Event ID 13 (RegistryValueSet) for the Classes command write
+- Event ID 4672 (Special privileges assigned) around the same time
+
+## Timestamps & Caveats
+
+- Many genuine keys live under HKCU\Software\Classes. Location alone is not proof; read the command value.
+- Some UAC bypasses use COM or token tricks that leave no registry key, only the process chain.
+- Windows 11 hardening and the UAC Always notify level change which auto-elevated binaries work.
+
+## Lab Verification
+
+1. On WS-LAB01 as alice, create the fodhelper command key pointing at `cmd.exe /c echo uactest > C:\Users\Public\uac.txt` and run fodhelper.exe.
+2. Confirm the file is written and Event 4688 or Sysmon 1 shows cmd.exe with fodhelper.exe or explorer.exe as parent.
+3. Delete the key when finished.
+
+## False Positives & Evasion
+
+- Application installers legitimately write under HKCU\Software\Classes.
+- Some games and utilities set environment variables in HKCU\Environment.
+- Attackers erase the hijack key immediately after the elevated process starts, so the process chain may be the only trace.

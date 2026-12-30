@@ -1,0 +1,117 @@
+---
+title: "Detecting Event Log Tampering with 1102 and 104"
+description: "Investigate Security 1102, System 104, EventLog service stops, record ID gaps, and fall back to Sysmon, USN journal, and Prefetch when logs are wiped."
+date: "2026-12-16"
+category: Forensics
+os:
+  - windows
+tags:
+  - defense-evasion
+  - event-logs
+  - dfir
+  - timeline
+readingTime: "6 min"
+author: Uday
+featured: false
+---
+
+A cleared log is not the end of the investigation. This guide walks through the events that record a wipe, the service stops that hide one, and the record ID gaps that betray selective deletion. It also covers where to recover activity when the original channel is gone. The lab scenario uses `WS-LAB01` and a user account `svc_backup`.
+
+## Lab timeline
+
+| Time (UTC) | Host | Source | Event | Note |
+| --- | --- | --- | --- | --- |
+| 2026-12-14 04:02:11 | WS-LAB01 | Security | 1102 | Audit log cleared by `alice` |
+| 2026-12-14 04:02:12 | WS-LAB01 | System | 104 | Log cleared, `Security` channel |
+| 2026-12-14 04:02:19 | WS-LAB01 | System | 7036 | `Windows Event Log` service stopped |
+| 2026-12-14 04:02:20 | WS-LAB01 | System | 6006 | Event log service stopped |
+| 2026-12-14 04:03:05 | WS-LAB01 | Sysmon | 1 | `wevtutil.exe cl Security` from `cmd.exe` |
+| 2026-12-14 04:03:40 | WS-LAB01 | System | 7040 | Event Log service start type changed to Disabled |
+
+## 1. The direct evidence: Security 1102 and System 104
+
+Security 1102 fires when the Security audit log is cleared. The event carries `SubjectUserName`, `SubjectDomainName`, and `SubjectLogonId` for the account that ran the clear. System 104 fires in the System log for any cleared log and names the channel.
+
+```powershell
+Get-WinEvent -FilterHashtable @{ LogName='Security'; Id=1102 } -ErrorAction SilentlyContinue |
+Select-Object TimeCreated, @{n='User';e={($_.Properties[1].Value)}} | Format-Table -AutoSize
+
+wevtutil qe System /q:"*[System[(EventID=104)]]" /f:text
+```
+
+If the attacker cleared System as well, 1102 and 104 may both be missing. Check whether the earliest retained Security record sits close to the collection time. A log that starts minutes before acquisition is itself a finding.
+
+## 2. Service stops and log service abuse
+
+Stopping the Event Log service also stops auditing. Look for these System events around the suspected window:
+
+- **7036**: the `Windows Event Log` service entered the stopped or running state.
+- **7040**: the service start type changed (for example to Disabled).
+- **6006**: Event Log service stopped cleanly.
+- **6005**: Event Log service started.
+
+```powershell
+Get-WinEvent -FilterHashtable @{ LogName='System'; Id=7036,7040,6005,6006,6008 } |
+Where-Object Message -match 'Event Log' | Format-Table TimeCreated, Id, Message -AutoSize
+```
+
+Attackers also use `wevtutil sl <log> /e:false` to disable a channel, or run `wevtutil cl` directly. Sysmon 1 captures both if process creation logging was already on.
+
+## 3. Find record ID gaps
+
+Security record IDs increment by one. A jump in the sequence means records were removed one by one, a far quieter tamper than a full wipe. Sort by `RecordId` and find gaps.
+
+```powershell
+$ids = Get-WinEvent -LogName Security |
+  Sort-Object RecordId |
+  Select-Object -ExpandProperty RecordId
+$prev = $ids[0]
+foreach ($id in $ids[1..($ids.Count - 1)]) {
+  if ($id -ne $prev + 1) { "Gap between $prev and $id" }
+  $prev = $id
+}
+```
+
+Interpret with care: reboots, backups, and log wraps also change sequences. Confirm the gap against the machine's uptime and the host's log retention policy before you call it tampering. Compare the `RecordId` range in the EVTX against the range the SIEM collected from the same host over the same hour.
+
+## 4. Fall back to alternate sources
+
+When a log is gone, activity survives in other artifacts on the same disk:
+
+- **Sysmon Operational**: separate channel, survives `wevtutil cl Security`. Event 1 shows the wipe command, Event 13 registry writes show persistence, Event 11 file creation shows staging.
+- **USN Change Journal**: `fsutil usn readjournal C:` lists file create, delete, and rename records with timestamps. Use `fsutil usn enumerate` to find a deleted task file or staged archive.
+- **Prefetch**: `C:\Windows\Prefetch\WEVTUTIL.EXE-*.pf` and `EVENTVWR.EXE-*.pf` show that the wipe tools ran, with a last-run timestamp in the file header. Parse with `PECmd` or `WinPrefetchView`.
+- **Amcache and SRUM**: `C:\Windows\AppCompat\Programs\Amcache.hve` records executed binaries. SRUM in `C:\Windows\System32\sru\SRUDB.dat` shows per-process network and disk activity.
+- **PowerShell Operational**: the separate `Microsoft-Windows-PowerShell/Operational` channel keeps its own records, including 4104 blocks for cleanup commands.
+
+```powershell
+Get-WinEvent -LogName 'Microsoft-Windows-Sysmon/Operational' |
+Where-Object Message -match 'wevtutil|EventViewer|Clear-EventLog' |
+Select-Object TimeCreated, Id, Message | Format-List
+
+fsutil usn readjournal C: | Select-String -Pattern 'Tasks\\.*|\.zip|\.7z'
+```
+
+## False positives
+
+- A log wrap at its maximum size drops the oldest records and looks like an early cutoff. Note the channel's `MaxSizeInBytes` and retention setting.
+- System restarts change the sequence. 6008 and 6005 in the System log explain the jump.
+- IT staff may clear logs during an approved maintenance window. Confirm a change ticket and the account used.
+
+## Evasion notes
+
+- Attackers target the host where they acted, so pull the DC logs for the same account and time range even if `WS-LAB01` is blank.
+- `Clear-EventLog` from PowerShell and `wevtutil cl` from a script both leave different parent processes. Check `ParentImage` in Sysmon 1.
+- Renaming the `.evtx` file or disabling the channel stops future writes without clearing existing records. Look for 7036 service changes and `wevtutil al` use in command lines.
+- If audit policy itself was changed, look for Security 4719 (audit policy change) after the wipe.
+
+## Verification checklist
+
+- [ ] Security 1102 and System 104 review done for the full incident window.
+- [ ] Sysmon 1 checked for `wevtutil cl`, `Clear-EventLog`, and `wevtutil sl`.
+- [ ] Record ID sequence analyzed and gaps confirmed against reboot times and log retention.
+- [ ] Service events 7036, 7040, 6005, 6006, and 6008 reviewed.
+- [ ] Sysmon, USN journal, Prefetch, and Amcache/SRUM pulled for the same window.
+- [ ] SIEM copy compared against the local EVTX to spot records lost on the host.
+
+To test the gap check in a lab, export a small Security EVTX, delete a couple of records in a copy, then run the script above and confirm the missing IDs show up. Reproduce 1102 by clearing the Security log on `WS-LAB01` and verifying that both 1102 and System 104 land within the same second.

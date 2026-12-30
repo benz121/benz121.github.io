@@ -1,0 +1,78 @@
+---
+title: "RDP Bitmap Cache and MRU"
+description: "Read Terminal Services client MRU, bitmap caches, and RDP logs to trace remote desktop use."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0008 Lateral Movement"
+techniqueIds:
+  - T1021.001
+tags:
+  - lateral-movement
+  - rdp
+  - dfir
+updated: "2026-12-30"
+---
+
+Find which hosts this workstation connected to over RDP and recover fragments of the remote screen from the bitmap cache. This supports T1021.001 and helps identify the target systems and user accounts.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Terminal Server Client MRU | `HKCU\Software\Microsoft\Terminal Server Client\Default\MRU*` |
+| Servers key | `HKCU\Software\Microsoft\Terminal Server Client\Servers\<host>` |
+| Username hint | `HKCU\Software\Microsoft\Terminal Server Client\Default\UsernameHint` |
+| Bitmap cache | `C:\Users\alice\AppData\Local\Microsoft\Terminal Server Client\Cache\*` |
+| RDP logs | `C:\Windows\System32\winevt\Logs\Microsoft-Windows-TerminalServices-ClientActiveXCore%4Microsoft-Windows-TS-Client%4Operational.evtx` |
+
+## What It Records
+
+- MRU0 to MRU10 values: the remote hostname or IP in connection order.
+- Servers key: per-host username hint and display settings.
+- Bitmap cache files (`bcache2*`): 32x32 pixel tiles from the remote screen, recoverable as images.
+- RDP client operational log Event IDs 1024, 1026, 1029, 1102 with target host and time.
+
+## How to Query
+
+```powershell
+Get-ItemProperty "HKCU:\Software\Microsoft\Terminal Server Client\Default" -ErrorAction SilentlyContinue |
+  Select-Object MRU* , UsernameHint
+Get-ChildItem "HKCU:\Software\Microsoft\Terminal Server Client\Servers" -ErrorAction SilentlyContinue |
+  ForEach-Object { $_.PSChildName; Get-ItemProperty $_.PSPath | Select-Object UsernameHint }
+```
+
+```powershell
+Get-ChildItem "C:\Users\alice\AppData\Local\Microsoft\Terminal Server Client\Cache" -Force -ErrorAction SilentlyContinue |
+  Select-Object Name, Length, LastWriteTime
+```
+
+```powershell
+EvtxECmd.exe -f "C:\Cases\WS-LAB01\Microsoft-Windows-TerminalServices-ClientActiveXCore%4Microsoft-Windows-TS-Client%4Operational.evtx" --csv C:\Cases --csvf rdp-client.csv
+```
+
+## Related Event Logs
+
+- Microsoft-Windows-TerminalServices-ClientActiveXCore/Operational (TS-Client) Event IDs 1024, 1026, 1029, 1102
+- Microsoft-Windows-TerminalServices-LocalSessionManager/Operational Event IDs 21, 24, 25 on the destination
+- Security Event ID 4624 Logon Type 10 and 4625 on the destination
+- Microsoft-Windows-TerminalServices-RDPClient/Operational Event ID 1024
+
+## Timestamps & Caveats
+
+- MRU values are on the client that initiated the connection, not on the remote host.
+- Bitmap cache only holds tiles still cached and can be small if the session was short. Treat recovered images as supports, not full screenshots.
+- RDP logs have a limited size and are cleared often.
+- Jump hosts used through an RDP manager leave the MRU on the jump host, not on the analyst's workstation.
+
+## Lab Verification
+
+1. On WS-LAB01 as alice, run `mstsc /v:DC01.corp.local`, connect to the lab DC, then close the session.
+2. Run the PowerShell MRU query and confirm `DC01.corp.local` is listed under MRU values.
+3. Check `Microsoft-Windows-TerminalServices-ClientActiveXCore%4Microsoft-Windows-TS-Client%4Operational.evtx` for Event 1024.
+
+## False Positives & Evasion
+
+- Admins and helpdesk staff use RDP every day, so MRU entries are normal on admin hosts.
+- Remote assistance and VDI clients also populate the cache.
+- Attackers use a different RDP client, a jump host, or clean the MRU and cache after use.

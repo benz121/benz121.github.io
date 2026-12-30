@@ -1,0 +1,102 @@
+---
+title: "Triaging USB Exfiltration and Local Staging Artifacts on Windows"
+description: "Correlate USBSTOR, MountedDevices, setupapi.dev.log, LNK files, Jump Lists, Shellbags, and archive staging clues during an exfiltration investigation."
+date: "2026-12-10"
+category: Forensics
+os:
+  - windows
+tags:
+  - exfiltration
+  - usb
+  - registry
+  - dfir
+readingTime: "6 min"
+author: Uday
+featured: false
+---
+
+This guide helps you reconstruct a USB exfiltration and the staging phase that feeds it. You correlate the USB device registry artifacts with LNK, Jump List, Shellbag, and archive creation clues to build a timeline on `WS-LAB01`. The end goal is a defensible story: when the device was inserted, what was copied, and where the files sat before they left.
+
+## Lab timeline
+
+| Time (UTC) | Host | Source | Evidence |
+| --- | --- | --- | --- |
+| 2026-12-08 22:11:03 | WS-LAB01 | setupapi.dev.log | USB device inserted, device class `DiskDrive` |
+| 2026-12-08 22:11:05 | WS-LAB01 | USBSTOR | `VEN_` storage device first connected |
+| 2026-12-08 22:14:40 | WS-LAB01 | USN Journal | `hr_export.zip` created in `C:\Users\alice\AppData\Local\Temp` |
+| 2026-12-08 22:15:12 | WS-LAB01 | Jump List | `zip.exe` opened a recent archive |
+| 2026-12-08 22:16:51 | WS-LAB01 | USBSTOR | Device dismounted, LastRemoval |
+| 2026-12-08 22:16:52 | WS-LAB01 | MountedDevices | Volume drive letter removed |
+
+## 1. Confirm the device with USBSTOR and MountedDevices
+
+USBSTOR in the `SYSTEM` hive records every storage device ever plugged in. A new `VEN_&PROD_` subkey under `SYSTEM\CurrentControlSet\Enum\USBSTOR` means a new device appeared. Inside the subkey, `FriendlyName` names the model and `SerialNumber` ties it to a specific stick. The `Properties\{83da6326-97a6-4088-9453-a1923f573b29}\0064` value holds the first-connect timestamp.
+
+```powershell
+reg query "HKLM\SYSTEM\CurrentControlSet\Enum\USBSTOR" /s
+reg query "HKLM\SYSTEM\CurrentControlSet\Enum\USBSTOR\Disk&Ven_SanDisk&Prod_Cruzer_Blade&Rev_1.00\1234567890ABC" /s
+```
+
+MountedDevices lives in the `SYSTEM` hive too and links a drive letter to a volume GUID. When a stick is removed, the drive-letter value disappears, leaving only a `\DosDevices\C:` style entry for the fixed disks. Compare the full `MountedDevices` export to confirm the USB volume letter and its mount time.
+
+## 2. Corroborate with setupapi.dev.log
+
+`C:\Windows\INF\setupapi.dev.log` records driver installation and device arrival with millisecond timestamps. Search it for `>>> [Device Install` entries that name your stick. This file also catches a device that was wiped from the registry hives, so treat it as a safety net when USBSTOR is cleared.
+
+```powershell
+Select-String -Path C:\Windows\INF\setupapi.dev.log -Pattern "SanDisk|Cruzer|DiskDrive" -Context 2,2
+```
+
+## 3. Trace what was copied with LNK and Jump Lists
+
+`%AppData%\Microsoft\Windows\Recent` holds `.lnk` files pointing to files the user opened. Exfiltration prep usually touches the documents or archives that end up on the stick. Parse these with `LECmd` and look at the `TargetCreated`, `TargetModified`, and the local path.
+
+Jump Lists live under `%AppData%\Microsoft\Windows\Recent\AutomaticDestinations`. The `{GUID}\AppData\...` entries from apps such as Windows Explorer and 7-Zip reveal recently opened archives. The DestList stream inside each Jump List carries timestamps for when files were pinned or last opened.
+
+```powershell
+LECmd -d "C:\Users\alice\AppData\Roaming\Microsoft\Windows\Recent" --csv out
+JLECmd -d "C:\Users\alice\AppData\Roaming\Microsoft\Windows\Recent\AutomaticDestinations" --csv out2
+```
+
+## 4. Add Shellbag context for folder navigation
+
+Shellbags map the folders an account browsed in Explorer. They back up to `\Users\<user>\NTUSER.DAT\Software\Microsoft\Windows\Shell\Bags` and `BagMRU`. A drop folder under `Temp` or a USB root directory shows up here as evidence of manual navigation right before a copy. `SBECmd` reconstructs the MRU ordering and gives you creation and last-write times per folder.
+
+```powershell
+SBECmd -d "C:\Users\alice" --csv out3
+```
+
+## 5. Confirm staging and the copy itself
+
+Staging on a removable medium leaves two trails. First, the archive itself: `hr_export.zip` with a creation time in the USN Change Journal. Second, the copy operation, which the USN journal records if the target volume is NTFS and journaling is enabled.
+
+```powershell
+fsutil usn readjournal C: csv | Select-String -Pattern "\.zip|\.7z|Temp"
+wevtutil qe Microsoft-Windows-Sysmon/Operational /q:"*[System[(EventID=11)]]" /f:text
+```
+
+Sysmon 11 flags file creation events, and if target file logging is on, it shows the file writing to the USB volume. Match the USBSTOR `LastRemoval` against the archive timestamp. A copy that lands within seconds of the removal is the smoking gun.
+
+## False positives
+
+- USBSTOR entries persist across reboots and system reimages, so an old first-connect date does not prove today's exfiltration. Match the timestamp to your window.
+- Setupapi.dev.log grows with every plug-in, including mice and keyboards, so filter to `DiskDrive` and `Volume` classes.
+- LNK and Jump List timestamps come from the user profile, which an attacker can prune. Missing Recents is itself a finding.
+- A user moving a project folder to a stick for home use matches the same pattern. Confirm scope against the archive contents and whether it fits the user's job.
+
+## Evasion notes
+
+- Attackers clear USBSTOR or rename the device subkey. The `setupapi.dev.log` and the `System` hive's `MountedDevices` volume GUIDs survive these edits.
+- Timestomping an archive changes NTFS timestamps, so cross-check the USN journal, which preserves the original create time in `UsnReason` and the file record's sequence.
+- Deleting the LNK and Jump List entries removes the navigational trail, but `$LogFile` and `$MFT` still hold the removed record's header and its original timestamps.
+
+## Verification checklist
+
+- [ ] USBSTOR entry located and friendly name, serial, and first-connect time recorded.
+- [ ] MountedDevices volume letter and mount time captured.
+- [ ] setupapi.dev.log searched for `DiskDrive` arrivals in the window.
+- [ ] LNK and Jump List parsed and recent archives matched to the staging folder.
+- [ ] Shellbag navigation to Temp or the USB root confirmed.
+- [ ] USN journal and Sysmon 11 reviewed for archive create and copy events.
+
+In a lab, plug a blank stick into `WS-LAB01`, copy `C:\Users\alice\Documents\hr_export.zip` to it, then unplug. Compare the USBSTOR first-connect, the LNK in Recents, the Sysmon 11 copy event, and the removal time. They should all land within the same minute of activity.

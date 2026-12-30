@@ -1,0 +1,29 @@
+---
+title: "08 Credential Access"
+description: "Windows credential theft artifacts: hive copies, LSASS dumps, and Credential Manager vaults mapped to TA0006."
+os:
+  - windows
+category: mitre-attack
+tags:
+  - mitre-attack
+  - credential-access
+  - dfir
+updated: "2026-12-30"
+---
+
+Credential Access (TA0006) on Windows centers on the SAM, SYSTEM, and SECURITY hives for local secrets, LSASS memory for logon credentials, and DPAPI or Credential Manager vaults for saved passwords. Each leaves different traces.
+Capture these artifacts from a forensic image when possible. Live hive copies and memory dumps can change the state you are trying to prove.
+
+## Artifact Pages
+
+| Page | What it covers |
+| --- | --- |
+| [sam-system-security-hives](sam-system-security-hives) | RegBack, reg save output, and hive copies for local account hashes, T1003.002. |
+| [lsass-dump-artifacts](lsass-dump-artifacts) | Dump files, Sysmon process access, and mini dump traces for T1003.001. |
+| [credential-manager-dpapi](credential-manager-dpapi) | Credential Manager vault files, DPAPI master keys, and Credential history, T1555.004. |
+
+## Triage Order
+
+1. Look for copies of SAM, SYSTEM, and SECURITY in temp or public folders, and check Security 4688 for reg.exe save.
+2. Search for lsass.dmp, .mdmp, or dump files and check Sysmon Event 10 for lsass.exe access.
+3. List Credential Manager vaults and DPAPI master keys per user profile.

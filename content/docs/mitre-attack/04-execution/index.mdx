@@ -1,0 +1,32 @@
+---
+title: "04 Execution"
+description: "Windows execution artifacts that prove which binaries ran, when, and under which context."
+os:
+  - windows
+category: mitre-attack
+tags:
+  - mitre-attack
+  - execution
+  - dfir
+updated: "2026-12-30"
+---
+
+Execution (TA0002) pages prove that code ran on a Windows host and put a first and last seen time on it. None of these artifacts records the full command line, so treat each one as a link in a chain and cross-check with Event 4688 or Sysmon Event 1.
+Work from fastest to deepest: Prefetch and UserAssist give names and run counts, ShimCache and Amcache add path and hash context, BAM and SRUM give timestamps and resource use.
+
+## Artifact Pages
+
+| Page | What it covers |
+| --- | --- |
+| [prefetch](prefetch) | Execution counter, run count, and loaded modules per executable. |
+| [amcache](amcache) | Application inventory with SHA-1 and install metadata. |
+| [shimcache-appcompatcache](shimcache-appcompatcache) | Path and last-modified timestamps for executed binaries. |
+| [userassist](userassist) | GUI launched programs with run count and last run time per user. |
+| [bam-dam](bam-dam) | Background and desktop activity monitor last execution times in the SYSTEM hive. |
+| [srum](srum) | Resource usage and network/application activity by SID and executable. |
+
+## Triage Order
+
+1. Pull the SYSTEM hive, Amcache.hve, all NTUSER.DAT files, and the Prefetch folder from the image.
+2. Parse each with the matching Eric Zimmerman tool and merge on executable path.
+3. Resolve every hit against Security 4688 and Sysmon Event 1 to get the parent process and command line.

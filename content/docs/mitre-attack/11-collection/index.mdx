@@ -1,0 +1,28 @@
+---
+title: "11 Collection"
+description: "Windows artifacts for clipboard capture, screenshot staging, and collection archives mapped to TA0009."
+os:
+  - windows
+category: mitre-attack
+tags:
+  - mitre-attack
+  - collection
+  - dfir
+updated: "2026-12-30"
+---
+
+Collection (TA0009) on Windows is about data staged before exfiltration. Useful traces are clipboard activity, screenshots saved to user folders, and archives built in temp or ProgramData.
+Look for short-lived directories and archives that appear and disappear between the same timestamps as the credential access or discovery activity.
+
+## Artifact Pages
+
+| Page | What it covers |
+| --- | --- |
+| [clipboard-screenshots-staging](clipboard-screenshots-staging) | Clipboard history, screenshot files, and staging folders for T1115. |
+| [archive-staging-artifacts](archive-staging-artifacts) | Compressed archives built with built-in tools or 7-Zip and their leftovers, T1560.001. |
+
+## Triage Order
+
+1. Check clipboard history under AppData, Snipping Tool and screenshot folders, and recent PNG files.
+2. List archives in temp and user folders and check the archiving tool's recent files or Prefetch.
+3. Correlate archive creation time with exfiltration egress logs.

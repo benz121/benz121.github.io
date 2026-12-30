@@ -1,0 +1,76 @@
+---
+title: "ShimCache (AppCompatCache)"
+description: "Read the AppCompatCache to find binaries that were present or ran, with last-modified times."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0002 Execution"
+techniqueIds:
+  - T1059
+tags:
+  - execution
+  - shimcache
+  - registry
+  - dfir
+updated: "2026-12-30"
+---
+
+Parse the AppCompatCache in the SYSTEM hive to recover paths of executables that Windows checked for shimming, which is a strong execution and presence signal for binaries used in T1059.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Registry key | `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\AppCompatCache\AppCompatCache` |
+| SYSTEM hive | `C:\Windows\System32\config\SYSTEM` |
+
+## What It Records
+
+- Full path of the executable, including paths on disconnected USB drives.
+- Last modification timestamp of the file when it was cached.
+- Cache insertion order: entries are appended, so the order is a loose execution sequence.
+- On Windows 10 and later, an execution flag is not consistently set, so treat a path hit as present and likely run.
+
+## How to Query
+
+```powershell
+AppCompatCacheParser.exe -f C:\Cases\WS-LAB01\SYSTEM --csv C:\Cases --csvf shimcache.csv
+```
+
+```powershell
+Import-Csv C:\Cases\shimcache.csv |
+  Where-Object { $_.Path -match '\\Users\\|\\Temp\\|\\ProgramData\\' } |
+  Select-Object Path, LastModifiedTime, Position |
+  Format-Table -AutoSize
+```
+
+```powershell
+reg load HKLM\LabSYSTEM C:\Cases\WS-LAB01\SYSTEM
+reg query "HKLM\LabSYSTEM\ControlSet001\Control\Session Manager\AppCompatCache" /v AppCompatCache
+reg unload HKLM\LabSYSTEM
+```
+
+## Related Event Logs
+
+- Security Event ID 4688 (Process Creation)
+- Sysmon Event ID 1 (ProcessCreate)
+- Prefetch and Amcache for cross-check of the same path
+
+## Timestamps & Caveats
+
+- ShimCache is a compatibility inventory, not a pure execution log. A file can be cached when Explorer or another process probes it.
+- The timestamp is the file's last-modified time, not the time it ran.
+- The binary structure changes per Windows version, so do not parse it by hand.
+- The last entry can be overwritten or dropped if the cache is full; order is a guide only.
+
+## Lab Verification
+
+1. On WS-LAB01, run `C:\Users\Public\labtool.exe` once, created on the same day.
+2. Export or copy `C:\Windows\System32\config\SYSTEM` and run AppCompatCacheParser.
+3. Confirm `labtool.exe` is present and that its LastModifiedTime matches the file's LastWriteTime.
+
+## False Positives & Evasion
+
+- Normal system and application binaries fill most of the cache.
+- Files on attached USB drives appear even if autorun was disabled.
+- Attackers rarely clear ShimCache directly, but a fresh image or registry restore removes entries.

@@ -1,0 +1,76 @@
+---
+title: "Scheduled Tasks"
+description: "Read task XML, registry entries, and TaskScheduler logs for task-based persistence."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0003 Persistence"
+techniqueIds:
+  - T1053.005
+tags:
+  - persistence
+  - scheduled-tasks
+  - dfir
+  - event-logs
+updated: "2026-12-30"
+---
+
+Find scheduled tasks that run attacker code at logon, on a timer, or on an event trigger. Scheduled tasks are a favored T1053.005 persistence path because they run as SYSTEM or the logged-on user without a service.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Task files | `C:\Windows\System32\Tasks\*` |
+| Registry | `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree` |
+| Task XML | `<Task>\.\<Name> contains the full job definition` |
+| Authors | `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\<Name>\Author` |
+
+## What It Records
+
+- Actions: Exec command and arguments, or ComHandler.
+- Triggers: logon, boot, daily, or event-based.
+- Principal: user or SYSTEM, highest privileges flag, and logon type.
+- Author, registration date, and the task file creation time.
+
+## How to Query
+
+```powershell
+Get-ScheduledTask | Where-Object { $_.Actions.Execute -match 'powershell|cmd|wscript|mshta|Users|Temp|ProgramData' } |
+  Select-Object TaskName, TaskPath, @{n='Execute';e={$_.Actions.Execute}}, @{n='Args';e={$_.Actions.Arguments}} |
+  Format-List
+```
+
+```powershell
+schtasks /query /fo LIST /v > C:\Cases\schtasks-all.txt
+Get-ChildItem C:\Windows\System32\Tasks -Recurse -File | Select-Object FullName, CreationTime, LastWriteTime | Sort-Object CreationTime -Descending | Select-Object -First 30
+```
+
+```powershell
+EvtxECmd.exe -f "C:\Cases\WS-LAB01\Microsoft-Windows-TaskScheduler%4Operational.evtx" --csv C:\Cases --csvf taskscheduler.csv
+```
+
+## Related Event Logs
+
+- Microsoft-Windows-TaskScheduler/Operational Event ID 106 (Task registered)
+- Microsoft-Windows-TaskScheduler/Operational Event ID 200 (Action started) and 201 (Action completed)
+- Security Event ID 4698 (Scheduled task created), 4699 (deleted), 4700 and 4702
+
+## Timestamps & Caveats
+
+- Task files live in System32\Tasks, but tasks can also point at scripts in user-writable paths. Check the action, not just the task name.
+- Event 4698 needs Object Access auditing for scheduled tasks, which is off by default on clients.
+- Task file timestamps can be forged, and tasks can be disabled after use.
+- Parsing the XML from an offline image is safer than querying the running task service.
+
+## Lab Verification
+
+1. On WS-LAB01, run `schtasks /create /tn LabTest /tr 'cmd.exe /c echo lab' /sc onlogon /ru alice`.
+2. Check `Get-ScheduledTask -TaskName LabTest` and confirm the action and principal.
+3. Look for Event ID 106 in the TaskScheduler Operational log and delete the task afterward.
+
+## False Positives & Evasion
+
+- Windows, browsers, and Office register many update and telemetry tasks.
+- Admin scripts and backup jobs create tasks with PowerShell or cmd actions.
+- Attackers copy the XML of a built-in task, use event triggers, or run the task only once and remove it.

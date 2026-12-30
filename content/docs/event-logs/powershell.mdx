@@ -1,0 +1,143 @@
+---
+title: PowerShell Operational Log
+description: Read script block and module logging from Microsoft-Windows-PowerShell/Operational to recover executed PowerShell code.
+os:
+  - windows
+category: event-logs
+channel: Microsoft-Windows-PowerShell/Operational
+tags:
+  - event-logs
+  - powershell
+  - windows
+  - execution
+updated: "2026-12-30"
+---
+
+Use this channel to recover the PowerShell code that ran on a host, whether the script was typed interactively or launched by a task or tool. Script Block Logging (Event 4104) writes the deobfuscated script text, so it is often the only place encoded commands are readable.
+
+The channel is enabled by default, but 4104 only appears after the Script Block Logging policy is turned on. Module logging (4103) needs the Module Logging policy for the modules you care about.
+
+## File Location & Enablement
+
+| Item | Value |
+| --- | --- |
+| Channel | `Microsoft-Windows-PowerShell/Operational` |
+| File | `C:\Windows\System32\winevt\Logs\Microsoft-Windows-PowerShell%4Operational.evtx` |
+| Legacy channel | `Windows PowerShell` (file `Windows PowerShell.evtx`), carries engine 400/403 only |
+| Transcripts | `C:\Users\<user>\Documents\PowerShell_transcript.*.txt` or the policy TranscriptDirectory |
+
+```powershell
+# Turn on Script Block Logging and Module Logging by policy (lab)
+$key = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging'
+New-Item $key -Force | Out-Null
+Set-ItemProperty $key -Name EnableScriptBlockLogging -Value 1
+
+$mkey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ModuleLogging'
+New-Item $mkey -Force | Out-Null
+Set-ItemProperty $mkey -Name EnableModuleLogging -Value 1
+New-Item "$mkey\ModuleNames" -Force | Out-Null
+Set-ItemProperty "$mkey\ModuleNames" -Name '*' -Value '*'
+
+# Confirm the channel and the policy that feeds it
+Get-WinEvent -ListLog 'Microsoft-Windows-PowerShell/Operational' | Select-Object LogName, IsEnabled, RecordCount
+Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging'
+```
+
+## When to Use It
+
+- Decode an obfuscated `-enc` command that appears in Sysmon 1 or Security 4688.
+- Reconstruct a fileless payload after the process exited and the temp file is gone.
+- See which modules a session loaded and which commands each module invoked.
+- Check whether PowerShell logging was consciously turned off or stayed off.
+
+## Key Event IDs
+
+| Event ID | Meaning | Forensic value |
+| --- | --- | --- |
+| 400 | PowerShell engine started | Session start, includes Host Application and PID |
+| 403 | PowerShell engine stopped | Session end, aligns with process exit |
+| 600 | Provider started | Provider lifecycle, may show a provider DLL path |
+| 4103 | Module logging | Command invocation per module, verbose |
+| 4104 | Script Block Logging | Script text, deobfuscated; also logged on the legacy Windows PowerShell channel |
+| 4105 | Script execution started | Start of a script block run, pairs with 4104 |
+| 4106 | Script execution ended | End of a script block run |
+| 40961 | PowerShell console starting | Console host, country and UI culture |
+| 40962 | PowerShell console ready | Console host fully loaded, pair with 40961 |
+
+## Script Block 4104 Details
+
+A single script produces multiple 4104 events. Use `ScriptBlockId` to join them and sort `MessageNumber` and `MessageTotal` to rebuild the full text.
+
+- `Path`: script file path, or blank for an interactive or encoded block.
+- `ScriptBlockId`: GUID for one contiguous block, shared across its chunks.
+- `MessageNumber` / `MessageTotal`: chunk position and chunk count.
+- Level: 4104 is logged at Verbose (Level 5). Include it explicitly when you filter by `Level`.
+
+## Example Forensic Queries
+
+```powershell
+# Helper: map EventData names to values
+function Get-PSData([System.Diagnostics.Eventing.Reader.EventRecord]$evt) {
+  $h = @{}
+  foreach ($d in ([xml]$evt.ToXml()).Event.EventData.Data) { $h[$d.Name] = $d.'#text' }
+  $h
+}
+
+# All 4104 blocks containing obfuscation or download patterns
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-PowerShell/Operational'; Id=4104; StartTime=(Get-Date).AddDays(-7)} |
+  ForEach-Object { $d = Get-PSData $_; if ($d.ScriptBlockText -match 'FromBase64String|Invoke-|DownloadString|iex') {
+    [pscustomobject]@{ Time=$_.TimeCreated; BlockId=$d.ScriptBlockId; Chunk="$($d.MessageNumber)/$($d.MessageTotal)"
+      Text=$d.ScriptBlockText } } }
+```
+
+```powershell
+# Reassemble one multi-chunk script block by its GUID
+$blockId = 'd1a1b1c1-0000-4000-8000-000000000001'
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-PowerShell/Operational'; Id=4104} |
+  ForEach-Object { $d = Get-PSData $_; if ($d.ScriptBlockId -eq $blockId) { $d } } |
+  Sort-Object { [int]$_.MessageNumber } |
+  ForEach-Object { $_.ScriptBlockText }
+```
+
+```powershell
+# Engine sessions with host application and PID
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-PowerShell/Operational'; Id=400; StartTime=(Get-Date).AddDays(-2)} |
+  ForEach-Object { $d = Get-PSData $_; [pscustomobject]@{ Time=$_.TimeCreated
+    Host=$d.HostApplication; Engine=$d.HostName; PID=$_.ProcessId } }
+```
+
+```powershell
+# Quick wevtutil XPath for 4104, then export for EvtxECmd
+wevtutil qe 'Microsoft-Windows-PowerShell/Operational' /q:"*[System[(EventID=4104)]]" /c:20 /f:text
+wevtutil epl 'Microsoft-Windows-PowerShell/Operational' C:\Evidence\evtx\PowerShell-Operational.evtx
+EvtxECmd.exe -f C:\Evidence\evtx\PowerShell-Operational.evtx --csv C:\Evidence\out --csvf powershell.csv
+```
+
+## Lab Check
+
+1. Enable Script Block Logging on `WS-LAB01` using the registry values above.
+2. Run a trivially obfuscated command:
+
+```powershell
+$cmd = 'Get-Date | Out-String'
+$enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+powershell.exe -NoProfile -EncodedCommand $enc
+```
+
+3. Confirm the decoded command text appears in 4104:
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-PowerShell/Operational'; Id=4104} -MaxEvents 10 |
+  Where-Object { $_.Message -match 'Out-String' } | Select-Object TimeCreated, Message
+```
+
+4. Check for transcripts in the user profile, and for 400/403 pairs around the same minute.
+
+## False Positives & Evasion Notes
+
+- Admin scripts, SCCM agents, and Intune scripts produce constant 4104 noise. Filter by script content, not just the event count.
+- Module logging (4103) is far noisier than script block logging and can hurt performance. Turn it on only for the modules you need.
+- 4104 is Verbose level; default `Get-WinEvent` level filters hide it. Include `Id=4104` explicitly.
+- Evasion: an attacker who can set the registry can disable `EnableScriptBlockLogging` (set to 0) and leave no policy event. Check the registry value and group policy refresh records.
+- Evasion: PowerShell v2 is deprecated and lacks 4104 logging on hosts where it is still installed. Check for `powershell.exe -Version 2` in process creation.
+- Evasion: `pwsh.exe` (PowerShell 7) writes to the same channel, but a renamed copy can confuse naive path filters. Match by `HostApplication` and process hashes instead of filename only.

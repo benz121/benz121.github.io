@@ -1,0 +1,71 @@
+---
+title: "Startup Folders"
+description: "Check per-user and all-users Startup folders for dropped shortcuts and scripts."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0003 Persistence"
+techniqueIds:
+  - T1547.001
+tags:
+  - persistence
+  - startup-folder
+  - dfir
+updated: "2026-12-30"
+---
+
+List everything in the Startup folders for all users so you can spot dropped shortcuts, scripts, or binaries that run when a user logs on.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| All users Startup | `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp` |
+| User Startup | `C:\Users\alice\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup` |
+| Disabled items | `StartupApproved registry key under Explorer\StartupApproved` |
+| Classic Run-Startup | `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder` |
+
+## What It Records
+
+- File name, extension (.lnk, .bat, .cmd, .exe, .vbs), creation and last write times.
+- Shortcut target and arguments for .lnk files in the folder.
+- StartupApproved values that show whether a startup item was disabled by the user or policy.
+- Directory mtime, which can reveal a file added and later removed.
+
+## How to Query
+
+```powershell
+Get-ChildItem "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp",
+  "C:\Users\*\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup" -Force -ErrorAction SilentlyContinue |
+  Select-Object FullName, Length, CreationTime, LastWriteTime |
+  Format-Table -AutoSize
+```
+
+```powershell
+reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder" /s
+reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder" /s
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 11 (FileCreate) for files dropped into the folder
+- Security Event ID 4688 (Process Creation) at logon
+- Explorer operational logs are not enabled by default, so file times are often the only signal
+
+## Timestamps & Caveats
+
+- Users can disable startup entries in Task Manager, which sets a StartupApproved value but leaves the file in place.
+- Folders are user writable, so standard users can add per-user entries without admin rights.
+- Attackers use a shortcut to a living-off-the-land binary or a script in another folder, so parse .lnk targets.
+
+## Lab Verification
+
+1. On WS-LAB01 as alice, copy a shortcut to notepad into the user Startup folder.
+2. Run the PowerShell listing above and confirm the file appears with today's CreationTime.
+3. Run LECmd on the shortcut and confirm the target path.
+
+## False Positives & Evasion
+
+- OneDrive, Teams, and input method vendors add legitimate startup shortcuts.
+- Installers and printer drivers place helper items here.
+- Attackers hide entries behind benign names or replace the target of an existing shortcut.

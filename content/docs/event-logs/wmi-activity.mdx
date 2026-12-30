@@ -1,0 +1,166 @@
+---
+title: WMI Activity Log
+description: Trace WMI queries, provider loads, and permanent event subscriptions in Microsoft-Windows-WMI-Activity/Operational.
+os:
+  - windows
+category: event-logs
+channel: Microsoft-Windows-WMI-Activity/Operational
+tags:
+  - event-logs
+  - wmi
+  - windows
+  - persistence
+updated: "2026-12-30"
+---
+
+Use the WMI-Activity operational log to see who ran WMI queries and methods, and to catch permanent event subscriptions, the fileless persistence technique that stores a trigger and a command inside the WMI repository. Event 5861 is the record that ties a filter to a consumer and prints the WQL and the command line.
+
+The channel is enabled by default. On Windows Server 2012 R2 and later it records the full subscription set (5857 through 5861); on older hosts only 5857 and 5858 appear.
+
+## File Location & Enablement
+
+| Item | Value |
+| --- | --- |
+| Channel | `Microsoft-Windows-WMI-Activity/Operational` |
+| File | `C:\Windows\System32\winevt\Logs\Microsoft-Windows-WMI-Activity%4Operational.evtx` |
+| Repository | `C:\Windows\System32\wbem\repository\OBJECTS.DATA` (not a plain text file) |
+| Companion tooling | `Get-WmiObject` / `Get-CimInstance` for live queries, Sysmon 19/20/21 for subscriptions |
+
+```powershell
+Get-WinEvent -ListLog 'Microsoft-Windows-WMI-Activity/Operational' |
+  Select-Object LogName, IsEnabled, RecordCount
+
+# Live view of the objects 5861 refers to, run as admin
+Get-CimInstance -Namespace root\subscription -ClassName __EventFilter |
+  Select-Object Name, Query, EventNamespace
+Get-CimInstance -Namespace root\subscription -ClassName __EventConsumer |
+  Select-Object Name, __CLASS, CommandLineTemplate, ScriptText
+Get-CimInstance -Namespace root\subscription -ClassName __FilterToConsumerBinding |
+  Select-Object Filter, Consumer
+```
+
+## When to Use It
+
+- Explain a `WmiPrvSE.exe` process that spawned a child (Sysmon 1 parent or Security 4688).
+- Find the WQL and the command line behind a permanent subscription (5861).
+- Spot a burst of failed operations (5858) from one user or process, which often means hands-on-keyboard recon.
+- Attribute a query or a method call to a specific user and PID.
+
+## Key Event IDs
+
+| Event ID | Meaning | Forensic value |
+| --- | --- | --- |
+| 5857 | Provider started operational | Provider loaded into a `WmiPrvSE.exe` host, names the provider |
+| 5858 | Client operation failed | Result code, WQL or operation, client PID and user |
+| 5859 | Permanent event subscription registered | Filter registration for a persistent consumer |
+| 5860 | Temporary event subscription registered | Session-scoped subscription, includes namespace and query |
+| 5861 | Filter-to-consumer binding registered | Names the filter, the consumer class, and the consumer command line or script |
+
+## Event 5861 Field Layout
+
+The message text contains a dump of the `__FilterToConsumerBinding` plus both halves:
+
+| Section | Content |
+| --- | --- |
+| `__EventFilter` | `Name`, `Query`, `QueryLanguage`, `EventNamespace` |
+| Perm. Consumer | Consumer class (`CommandLineEventConsumer`, `ActiveScriptEventConsumer`, `NTEventLogEventConsumer`) and instance `Name` |
+| `CommandLineTemplate` | Command line to run (for `CommandLineEventConsumer`) |
+| `ScriptText` / `ScriptFileName` | Script body or path (for `ActiveScriptEventConsumer`) |
+| CreatorSID | SID of the account that registered the binding |
+
+A `CommandLineEventConsumer` or `ActiveScriptEventConsumer` in 5861 is the high-signal pattern; the built-in `NTEventLogEventConsumer` used by SCM is the common false positive.
+
+## Example Forensic Queries
+
+```powershell
+# Helper: map EventData names to values
+function Get-WmiData([System.Diagnostics.Eventing.Reader.EventRecord]$evt) {
+  $h = @{}
+  foreach ($d in ([xml]$evt.ToXml()).Event.EventData.Data) { $h[$d.Name] = $d.'#text' }
+  $h
+}
+
+# All consumer bindings, the persistence record
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-WMI-Activity/Operational'; Id=5861; StartTime=(Get-Date).AddDays(-14)} |
+  ForEach-Object { $d = Get-WmiData $_; [pscustomobject]@{ Time=$_.TimeCreated
+    Namespace=$d.Namespace; Consumer=$d.CONSUMER; PossibleCause=$d.PossibleCause } }
+```
+
+```powershell
+# Focus on the dangerous consumer classes only
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-WMI-Activity/Operational'; Id=5861} |
+  Where-Object { $_.Message -match 'CommandLineEventConsumer|ActiveScriptEventConsumer' } |
+  Select-Object TimeCreated, Message
+```
+
+```powershell
+# Failed operations grouped by user and result code (recon and probing)
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-WMI-Activity/Operational'; Id=5858; StartTime=(Get-Date).AddDays(-2)} |
+  ForEach-Object { $d = Get-WmiData $_; [pscustomobject]@{ Time=$_.TimeCreated
+    User=$d.User; ResultCode=$d.ResultCode; Query=$d.Query; PID=$d.ProcessId } } |
+  Group-Object User, ResultCode | Sort-Object Count -Descending | Select-Object Count, Name
+```
+
+```powershell
+# Provider loads, useful to spot a rogue or replaced provider DLL
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-WMI-Activity/Operational'; Id=5857; StartTime=(Get-Date).AddDays(-7)} |
+  ForEach-Object { $d = Get-WmiData $_; [pscustomobject]@{ Time=$_.TimeCreated
+    Provider=$d.ProviderName; Host=$d.HostProcess; PID=$d.ProcessId } }
+```
+
+```powershell
+# XPath pull for a specific consumer name, then export the channel
+wevtutil qe 'Microsoft-Windows-WMI-Activity/Operational' /q:"*[EventData[Data[@Name='CONSUMER'] and contains(text(),'CommandLineEventConsumer')]]" /c:20 /f:text
+wevtutil epl 'Microsoft-Windows-WMI-Activity/Operational' C:\Evidence\evtx\WMI-Activity.evtx
+EvtxECmd.exe -f C:\Evidence\evtx\WMI-Activity.evtx --csv C:\Evidence\out --csvf wmi.csv
+```
+
+## Lab Check
+
+1. On `WS-LAB01`, register a harmless permanent subscription as an admin in three steps:
+
+```powershell
+$filterArgs = @{ Name='LabFilter'; EventNamespace='root\cimv2'; QueryLanguage='WQL'
+  Query="SELECT * FROM __InstanceModificationEvent WITHIN 60 WHERE TargetInstance ISA 'Win32_LocalTime' AND TargetInstance.Minute = 1" }
+$filter = New-CimInstance -Namespace root\subscription -ClassName __EventFilter -Property $filterArgs -PassThru
+
+$consumerArgs = @{ Name='LabConsumer'; CommandLineTemplate='cmd.exe /c echo lab > C:\Users\alice\lab_out.txt' }
+$consumer = New-CimInstance -Namespace root\subscription -ClassName CommandLineEventConsumer -Property $consumerArgs -PassThru
+
+New-CimInstance -Namespace root\subscription -ClassName __FilterToConsumerBinding -Property @{
+  Filter=$filter; Consumer=$consumer } | Out-Null
+```
+
+2. Confirm 5861 fired with your filter name and the consumer command line:
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-WMI-Activity/Operational'; Id=5861} -MaxEvents 3 |
+  Where-Object { $_.Message -match 'LabFilter' } | Select-Object TimeCreated, Message
+```
+
+3. Clean up and confirm the live objects are gone:
+
+```powershell
+Get-CimInstance -Namespace root\subscription -ClassName __FilterToConsumerBinding |
+  Where-Object { $_.Filter -match 'LabFilter' } | Remove-CimInstance
+Get-CimInstance -Namespace root\subscription -ClassName __EventFilter |
+  Where-Object { $_.Name -eq 'LabFilter' } | Remove-CimInstance
+Get-CimInstance -Namespace root\subscription -ClassName CommandLineEventConsumer |
+  Where-Object { $_.Name -eq 'LabConsumer' } | Remove-CimInstance
+```
+
+## False Positives & Evasion Notes
+
+- 5857 is high-volume background noise; every WMI consumer on the host (SCCM, antivirus, inventory) generates it. Filter by provider name.
+- 5858 spikes during software deployment or agent misconfiguration. Group by user and result code before treating it as hostile.
+- The built-in `NTEventLogEventConsumer` named `SCM Event Log Consumer` is registered by Windows itself. Exclude it in a 5861 sweep to cut noise.
+- Evasion: an attacker can remove the filter and consumer after the trigger fires, leaving only the 5861 record. Check `C:\Windows\System32\wbem\repository\` for the live copy.
+- Evasion: an inline script consumer runs as `SYSTEM` with no file on disk. Sysmon 1 shows the parent as `WmiPrvSE.exe`; that parent is the tell.
+- Evasion: consumers under `root\default` or a custom namespace are scanned less often than `root\subscription`. Query all namespaces, not just the default.
+- Evasion: a subscription created over DCOM or RPC remotely leaves no local interactive logon. Check Security 4624 Type 3 for the source host.
+
+## Pairs With
+
+- Sysmon 1 for the child process of `WmiPrvSE.exe` and Sysmon 19/20/21 for the subscription objects themselves.
+- Security 4688 for the command execution, and 4624 Type 3 for a remote WMI session.
+- PowerShell 4104 when the consumer was registered through a PowerShell script.

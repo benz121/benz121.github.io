@@ -1,0 +1,8 @@
+{
+  "title": "06 Privilege Escalation",
+  "pages": [
+    "index",
+    "uac-bypass-artifacts",
+    "dll-hijacking-artifacts"
+  ]
+}

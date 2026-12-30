@@ -1,0 +1,29 @@
+---
+title: "03 Initial Access"
+description: "Windows artifacts for user execution of delivered files and browser-based entry mapped to TA0001."
+os:
+  - windows
+category: mitre-attack
+tags:
+  - mitre-attack
+  - initial-access
+  - dfir
+updated: "2026-12-30"
+---
+
+Initial Access (TA0001) on Windows usually means a user opened a file delivered by email, web, or a chat client. The three pages here cover the delivery and first-open traces: the LNK shortcut, the Mark of the Web ADS, and the browser download record.
+Start with Zone.Identifier to confirm the file came from outside, then use LNK and download records to link the file to the account and browser that handled it.
+
+## Artifact Pages
+
+| Page | What it covers |
+| --- | --- |
+| [lnk-files](lnk-files) | Shortcut target, arguments, working directory, and machine identifiers for T1204.002 and T1566. |
+| [zone-identifier-ads](zone-identifier-ads) | Mark of the Web alternate data stream for email and web delivered files, T1566.001. |
+| [browser-downloads](browser-downloads) | Download rows, referrers, and saved file paths for drive-by access, T1189. |
+
+## Triage Order
+
+1. Check Zone.Identifier streams across Downloads, Temp, and mail attachment cache.
+2. Parse recent LNK files and compare target paths with Prefetch execution.
+3. Review browser download tables for executables and archive files opened around the same time.

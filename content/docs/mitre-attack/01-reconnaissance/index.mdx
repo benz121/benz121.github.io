@@ -1,0 +1,27 @@
+---
+title: "01 Reconnaissance"
+description: "Windows-side traces of host and network discovery mapped to TA0043."
+os:
+  - windows
+category: mitre-attack
+tags:
+  - mitre-attack
+  - reconnaissance
+  - dfir
+updated: "2026-12-30"
+---
+
+Reconnaissance is the first tactic in the current ATT&CK Enterprise matrix (TA0043). Most of it happens on attacker systems, but Windows leaves a few useful traces when a user browses to an external host or resolves a domain during target research.
+Treat this tactic as supporting context. A DNS lookup or browser visit alone is not proof of an attack. It becomes useful when it lines up with a later download, LNK execution, or logon from the same host.
+
+## Artifact Pages
+
+| Page | What it covers |
+| --- | --- |
+| [dns-browser-history](dns-browser-history) | DNS client cache, browser history databases, and cache entries for T1590 and T1595. |
+
+## Triage Order
+
+1. Export the DNS client cache before the host is isolated or rebooted.
+2. Copy the browser History, Top Sites, and Network Action Predictor SQLite files for alice and any other interactive user.
+3. Compare resolved domains with proxy logs and Event ID 22 Sysmon DNS queries.
