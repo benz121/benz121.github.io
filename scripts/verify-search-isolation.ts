@@ -71,6 +71,18 @@ if (docsInBlog.length > 0) {
   fail(`blog.json leaked docs URL(s): ${docsInBlog.slice(0, 5).join(", ")}`);
 }
 
+// Ensure filter tags are actually indexed so SearchDialog filter pills work
+function countTaggedDocs(indexJson: unknown): number {
+  const docs = (indexJson as { docs?: { docs?: Record<string, { tags?: string[] }> } })?.docs?.docs;
+  if (!docs) return 0;
+  return Object.values(docs).filter((d) => Array.isArray(d.tags) && d.tags.length > 0).length;
+}
+
+const docsTagged = countTaggedDocs(docsJson);
+const blogTagged = countTaggedDocs(blogJson);
+if (docsTagged === 0) fail("docs.json has zero documents with indexed tags (expected `tag` field in buildIndex)");
+if (blogTagged === 0) fail("blog.json has zero documents with indexed tags (expected `tag` field in buildIndex)");
+
 console.log(`Search isolation verified:`);
-console.log(`  - out/search/docs.json: ${onlyDocs.length} docs URL(s), 0 blog URLs`);
-console.log(`  - out/search/blog.json: ${onlyBlog.length} blog URL(s), 0 docs URLs`);
+console.log(`  - out/search/docs.json: ${onlyDocs.length} docs URL(s), ${docsTagged} tagged record(s), 0 blog URLs`);
+console.log(`  - out/search/blog.json: ${onlyBlog.length} blog URL(s), ${blogTagged} tagged record(s), 0 docs URLs`);

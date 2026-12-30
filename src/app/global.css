@@ -12,10 +12,10 @@
   }
 
   .prose table {
-    display: block;
-    max-width: 100%;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
+    display: table;
+    width: max-content;
+    min-width: 100%;
+    overflow: visible;
   }
 
   .prose pre {

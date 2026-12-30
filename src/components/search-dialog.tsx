@@ -41,10 +41,15 @@ export function ScopedSearchDialog({
     tag: tag === "all" ? undefined : tag,
   });
 
+  const handleSearchChange = (value: string) => {
+    // Allow users to type #dns or dns and get matching results
+    searchState.onSearchChange(value.replace(/^#+/, ""));
+  };
+
   return (
     <SearchDialog
       search={searchState.search}
-      onSearchChange={searchState.onSearchChange}
+      onSearchChange={handleSearchChange}
       isLoading={searchState.isLoading}
       data={searchState.data}
       error={searchState.error}

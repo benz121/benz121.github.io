@@ -34,6 +34,7 @@ export default async function BlogPostPage(props: {
 
           <ArticleMeta
             variant="inline"
+            tagHrefPrefix="/blog"
             os={page.data.os}
             tags={page.data.tags}
             category={page.data.category}
