@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { BookOpen, RotateCcw, Shield, X } from "lucide-react";
 import { OS_LABELS, type OsTag } from "@/lib/constants";
@@ -26,6 +26,13 @@ export function DocsCatalog({ items }: DocsCatalogProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [selectedOs, setSelectedOs] = useState<string>("all");
   const [selectedTactic, setSelectedTactic] = useState<string>("all");
+  const [selectedTag, setSelectedTag] = useState<string>("all");
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tagParam = params.get("tag");
+    if (tagParam) setSelectedTag(tagParam);
+  }, []);
 
   const tactics = useMemo(() => {
     const set = new Set<string>();
@@ -43,22 +50,35 @@ export function DocsCatalog({ items }: DocsCatalogProps) {
     return [...set].sort((a, b) => a.localeCompare(b));
   }, [items]);
 
+  const availableTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of items) {
+      for (const tag of item.tags) set.add(tag);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [items]);
+
   const filtered = useMemo(() => {
     return items.filter((item) => {
       if (selectedCategory !== "all" && item.category !== selectedCategory) return false;
       if (selectedOs !== "all" && !item.os.includes(selectedOs)) return false;
       if (selectedTactic !== "all" && item.tactic !== selectedTactic) return false;
+      if (selectedTag !== "all" && !item.tags.includes(selectedTag)) return false;
       return true;
     });
-  }, [items, selectedCategory, selectedOs, selectedTactic]);
+  }, [items, selectedCategory, selectedOs, selectedTactic, selectedTag]);
 
   const hasFilters =
-    selectedCategory !== "all" || selectedOs !== "all" || selectedTactic !== "all";
+    selectedCategory !== "all" ||
+    selectedOs !== "all" ||
+    selectedTactic !== "all" ||
+    selectedTag !== "all";
 
   function reset() {
     setSelectedCategory("all");
     setSelectedOs("all");
     setSelectedTactic("all");
+    setSelectedTag("all");
   }
 
   return (
@@ -94,12 +114,26 @@ export function DocsCatalog({ items }: DocsCatalogProps) {
             value={selectedOs}
             onChange={(e) => setSelectedOs(e.target.value)}
             aria-label="Filter by operating system"
-            className="col-span-2 h-9 rounded-lg border border-fd-border bg-fd-card px-2.5 text-xs font-medium text-fd-foreground focus:border-fd-primary focus:outline-none sm:col-span-1 sm:text-sm"
+            className="h-9 rounded-lg border border-fd-border bg-fd-card px-2.5 text-xs font-medium text-fd-foreground focus:border-fd-primary focus:outline-none sm:text-sm"
           >
             <option value="all">All OS</option>
             {availableOs.map((osKey) => (
               <option key={osKey} value={osKey}>
                 {OS_LABELS[osKey as OsTag] ?? osKey}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={selectedTag}
+            onChange={(e) => setSelectedTag(e.target.value)}
+            aria-label="Filter by tag"
+            className="h-9 rounded-lg border border-fd-border bg-fd-card px-2.5 text-xs font-medium text-fd-foreground focus:border-fd-primary focus:outline-none sm:text-sm"
+          >
+            <option value="all">All tags</option>
+            {availableTags.map((tag) => (
+              <option key={tag} value={tag}>
+                {tag}
               </option>
             ))}
           </select>
@@ -139,6 +173,16 @@ export function DocsCatalog({ items }: DocsCatalogProps) {
               className="inline-flex items-center gap-1 rounded-full border border-fd-border bg-fd-secondary px-2.5 py-0.5 text-xs font-medium text-fd-foreground hover:bg-fd-accent"
             >
               {OS_LABELS[selectedOs as OsTag] ?? selectedOs}
+              <X className="h-3 w-3" />
+            </button>
+          )}
+          {selectedTag !== "all" && (
+            <button
+              type="button"
+              onClick={() => setSelectedTag("all")}
+              className="inline-flex items-center gap-1 rounded-full border border-fd-border bg-fd-secondary px-2.5 py-0.5 text-xs font-medium text-fd-foreground hover:bg-fd-accent"
+            >
+              {selectedTag}
               <X className="h-3 w-3" />
             </button>
           )}

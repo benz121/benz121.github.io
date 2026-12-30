@@ -16,7 +16,7 @@ export const { staticGET: GET } = createFromSource(docsSource, {
       description: page.data.description,
       url: page.url,
       id: page.url,
-      tags: [...tags],
+      tag: [...tags],
       structuredData: page.data.structuredData,
     };
   },

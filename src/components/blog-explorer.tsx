@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowUpDown, Calendar, Clock, RotateCcw, Sparkles, X } from "lucide-react";
 import { OS_LABELS, type OsTag } from "@/lib/constants";
@@ -37,6 +37,12 @@ export function BlogExplorer({ posts }: BlogExplorerProps) {
   const [selectedOs, setSelectedOs] = useState<string>("all");
   const [selectedTag, setSelectedTag] = useState<string>("all");
   const [sortBy, setSortBy] = useState<SortKey>("newest");
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tagParam = params.get("tag");
+    if (tagParam) setSelectedTag(tagParam);
+  }, []);
 
   const availableCategories = useMemo(() => {
     const counts = new Map<string, number>();
@@ -136,7 +142,7 @@ export function BlogExplorer({ posts }: BlogExplorerProps) {
             <option value="all">All tags</option>
             {availableTags.map((tag) => (
               <option key={tag} value={tag}>
-                #{tag}
+                {tag}
               </option>
             ))}
           </select>
@@ -190,7 +196,7 @@ export function BlogExplorer({ posts }: BlogExplorerProps) {
               onClick={() => setSelectedTag("all")}
               className="inline-flex items-center gap-1 rounded-full border border-fd-border bg-fd-secondary px-2.5 py-0.5 text-xs font-medium text-fd-foreground hover:bg-fd-accent"
             >
-              #{selectedTag}
+              {selectedTag}
               <X className="h-3 w-3" />
             </button>
           )}

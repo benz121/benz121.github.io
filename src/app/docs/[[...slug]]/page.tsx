@@ -39,6 +39,7 @@ export default async function DocPage(props: {
 
       {!isDocsRoot && (
         <ArticleMeta
+          tagHrefPrefix="/docs"
           os={page.data.os}
           tags={page.data.tags}
           category={page.data.category === "event-logs" ? "Event Log" : page.data.category === "mitre-attack" ? "MITRE ATT&CK" : "Overview"}

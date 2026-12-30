@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { OS_LABELS, type OsTag } from "@/lib/constants";
 import { Calendar, Clock, Hash, Monitor, Shield, Tag } from "lucide-react";
 
@@ -39,6 +40,7 @@ interface ArticleMetaProps {
   readingTime?: string;
   author?: string;
   variant?: "card" | "inline";
+  tagHrefPrefix?: "/docs" | "/blog";
 }
 
 export function ArticleMeta({
@@ -53,6 +55,7 @@ export function ArticleMeta({
   readingTime,
   author,
   variant = "card",
+  tagHrefPrefix,
 }: ArticleMetaProps) {
   const containerClass =
     variant === "inline"
@@ -119,14 +122,24 @@ export function ArticleMeta({
       {tags.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
           <Tag className="h-3 w-3 text-fd-muted-foreground" aria-hidden="true" />
-          {tags.map((tag) => (
-            <span
-              key={tag}
-              className="rounded-full bg-fd-muted px-2 py-0.5 text-[11px] font-medium text-fd-muted-foreground"
-            >
-              #{tag}
-            </span>
-          ))}
+          {tags.map((tag) =>
+            tagHrefPrefix ? (
+              <Link
+                key={tag}
+                href={`${tagHrefPrefix}?tag=${encodeURIComponent(tag)}`}
+                className="rounded-full bg-fd-muted px-2.5 py-0.5 text-[11px] font-medium text-fd-muted-foreground transition hover:bg-fd-accent hover:text-fd-foreground"
+              >
+                {tag}
+              </Link>
+            ) : (
+              <span
+                key={tag}
+                className="rounded-full bg-fd-muted px-2.5 py-0.5 text-[11px] font-medium text-fd-muted-foreground"
+              >
+                {tag}
+              </span>
+            )
+          )}
         </div>
       )}
     </div>
