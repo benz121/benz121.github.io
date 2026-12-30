@@ -1,0 +1,72 @@
+---
+title: "Amcache"
+description: "Use Amcache.hve to inventory executed and installed binaries with SHA-1 hashes and paths."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0002 Execution"
+techniqueIds:
+  - T1059
+tags:
+  - execution
+  - amcache
+  - registry
+  - dfir
+updated: "2026-12-30"
+---
+
+Read Amcache to list applications that ran or were installed on the host, with full path and SHA-1 hash, and to spot script host binaries used for T1059.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Amcache hive | `C:\Windows\AppCompat\Programs\Amcache.hve` |
+| Inventory key | `Root\InventoryApplicationFile` |
+| Shortcut key | `Root\InventoryApplicationShortcut` |
+| Driver key | `Root\InventoryDriverBinary` |
+
+## What It Records
+
+- LowerPath, Name, and full path of the executable.
+- FileId, which is the SHA-1 hash of the file in most Windows 10 builds.
+- Publisher, version, product name, and binary type.
+- Size and link date, plus the key LastWriteTime.
+
+## How to Query
+
+```powershell
+AmcacheParser.exe -f C:\Cases\WS-LAB01\Amcache.hve --csv C:\Cases --csvf amcache.csv
+```
+
+```powershell
+Import-Csv C:\Cases\amcache.csv |
+  Where-Object { $_.LowerPath -match 'powershell|cmd\.exe|wscript|cscript|mshta' } |
+  Select-Object LowerPath, FileId, Publisher, KeyLastWriteTimestamp |
+  Format-Table -AutoSize
+```
+
+## Related Event Logs
+
+- Security Event ID 4688 (Process Creation)
+- Sysmon Event ID 1 (ProcessCreate) and Event ID 7 (ImageLoad)
+- Microsoft-Windows-Application-Experience/Program-Inventory and Program-Telemetry logs
+
+## Timestamps & Caveats
+
+- Amcache records installation and file presence as well as execution. A file can appear there without running.
+- Windows 10 and 11 builds differ in value names. Use AmcacheParser from the current release and read its version notes.
+- Amcache.hve is not locked the same way as the live SYSTEM hive, but copy it anyway before parsing.
+- Attackers can delete the hive, and some build-time cleaners remove it, so pair with Prefetch and ShimCache.
+
+## Lab Verification
+
+1. On WS-LAB01, create a copy of `C:\Windows\System32\cmd.exe` named `C:\Users\Public\labtool.exe` and run it.
+2. Parse Amcache.hve with AmcacheParser and confirm `labtool.exe` appears with the copied path.
+3. Compute `Get-FileHash` SHA-1 on the copy and confirm it matches FileId when present.
+
+## False Positives & Evasion
+
+- Every installed application, driver, and Windows update lands in Amcache.
+- Portable admin tools run from a USB drive also appear with paths on removable volumes.
+- Attackers run renamed binaries, use in-memory execution, or delete Amcache.hve through a cleanup tool.

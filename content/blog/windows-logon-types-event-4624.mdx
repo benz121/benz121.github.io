@@ -1,0 +1,122 @@
+---
+title: "Windows Logon Types in Event 4624: A Practical Triage Guide"
+description: "How to read logon types 2, 3, 4, 5, 7, 8, 9, 10, and 11 in Event ID 4624, pair them with 4625, 4672, 4648, and 4634, and triage with PowerShell."
+date: "2026-12-26"
+category: Event Logs
+os:
+  - windows
+tags:
+  - event-logs
+  - security
+  - lateral-movement
+  - authentication
+readingTime: "6 min"
+author: Uday
+featured: true
+---
+
+Event ID 4624 on a domain controller or member server tells you how an account logged on. The `LogonType` field is the key that separates interactive work from network access, service startup, and remote desktop sessions. This guide maps each logon type to its meaning, pairs 4624 with the events around it, and gives you a PowerShell triage script.
+
+## Logon type reference
+
+| LogonType | Name | Typical source | Notes |
+| --- | --- | --- | --- |
+| 2 | Interactive | Console logon, `winlogon.exe` | Physical keyboard or virtual console |
+| 3 | Network | SMB, WinRM, `\\host\c$` | Most lateral movement shows up here |
+| 4 | Batch | Scheduled task, batch job | Non-interactive service accounts |
+| 5 | Service | Service startup | `SYSTEM` and service accounts |
+| 7 | `Unlock` | Workstation session resume | Requires an existing interactive session |
+| 8 | NetworkCleartext | IIS basic auth, some tools | Password sent without encryption |
+| 9 | NewCredentials | `runas /netonly`, `psexec -u` | Local session, remote credentials |
+| 10 | RemoteInteractive | RDP, `mstsc.exe` | Terminal Services session |
+| 11 | CachedInteractive | Cached domain credentials | Offline logon, laptop outside the LAN |
+
+Type 9 deserves attention during incidents. It starts a local process under one identity while using another identity for outbound network access. Tools that want to authenticate to a remote host without creating a full network logon use it.
+
+## Pair 4624 with its neighbors
+
+A single 4624 rarely proves anything. Read it with the events directly around it.
+
+- **4625**: failed logon. Same `LogonType`, `IpAddress`, and `TargetUserName` fields. A 4625 burst then a 4624 success is a brute force or password spray that worked.
+- **4672**: special privileges assigned. Fires right after 4624 for admin-equivalent logons, including `SeDebugPrivilege` and `SeTcbPrivilege`. Treat 4624 type 3 followed by 4672 from a workstation IP as an admin share or lateral-movement signal.
+- **4648**: explicit credential logon. Shows a process trying to use the supplied credentials, which matches type 9. Look at `TargetUserName`, `TargetServerName`, and `ProcessName`.
+- **4634 / 4647**: logoff and user-initiated logoff. Use these to close the session duration. 4624 carries the logon ID (`TargetLogonId`), and 4634 closes it with the same value.
+
+On `DC01.corp.local`, a normal domain logon from `WS-LAB01` (192.168.50.21) shows type 3 for SMB access and type 10 for RDP. A type 3 logon to `ADMIN$` on `WS-LAB02` at 03:10 from an unmanaged host is a different story.
+
+## Triage with PowerShell
+
+Run the next block on the host that received the logon.
+
+```powershell
+$start = (Get-Date).AddHours(-24)
+$logons = Get-WinEvent -FilterHashtable @{ LogName='Security'; Id=4624; StartTime=$start }
+$rows = foreach ($e in $logons) {
+  $x = [xml]$e.ToXml()
+  $d = @{}
+  foreach ($n in $x.Event.EventData.Data) { $d[$n.Name] = $n.'#text' }
+  [pscustomobject]@{
+    Time      = $e.TimeCreated
+    LogonType = $d['LogonType']
+    User      = $d['TargetUserName']
+    Domain    = $d['TargetDomainName']
+    SrcIP     = $d['IpAddress']
+    SrcHost   = $d['WorkstationName']
+    LogonId   = $d['TargetLogonId']
+    AuthPkg   = $d['AuthenticationPackageName']
+    Proc      = $d['ProcessName']
+  }
+}
+$rows | Group-Object LogonType | Select-Object Name, Count | Sort-Object Count -Descending
+$rows | Where-Object { $_.LogonType -in '3','9','10' -and $_.User -notmatch '\$$' } |
+  Sort-Object Time | Format-Table -AutoSize
+```
+
+The second table is the one to read. Drop machine accounts (names ending in `$`) first, then sort by source IP. Group the results by `User` and `SrcIP` to spot one host touching many accounts or one account touching many hosts.
+
+## Filter with wevtutil
+
+When you need a fast export from a live host:
+
+```powershell
+wevtutil qe Security /q:"*[System[(EventID=4624 or EventID=4625) and TimeCreated[timediff(@SystemTime) <= 86400000]]]" /f:text /c:2000 > C:\Cases\WS-LAB01-logon.txt
+```
+
+Keep the EVTX for offline parsing when possible:
+
+```powershell
+wevtutil epl Security C:\Cases\WS-LAB01-Security.evtx
+```
+
+## Questions to answer for each finding
+
+1. Which logon type is it, and does that match the protocol you expect from that source?
+2. Does the source IP resolve to a known host, a VPN pool, or an unfamiliar subnet?
+3. Is the account a service account (`svc_backup`) behaving outside its usual schedule?
+4. Was there a 4625 before the 4624, and a 4672 or 4648 right after?
+5. Does a type 9 logon line up with `runas /netonly` or a lateral tool in process creation?
+
+## False positives
+
+- Backup and monitoring accounts produce type 3 logons at fixed intervals. Their source is usually a known management host.
+- Type 4 and type 5 fill the log on servers. `SYSTEM` and service accounts dominate those rows.
+- 4672 fires on every admin-equivalent logon, including routine ones. The source and timing give it meaning.
+- Type 9 appears in some admin scripts and database tools. Check the command line before you call it malicious.
+
+## Evasion notes
+
+- Pass-the-hash shows as type 3 logons with `NTLM` in `AuthenticationPackageName` and no matching 4648. Confirm with Kerberos events 4768/4769 on the DC.
+- Attackers clear the Security log with 1102 after lateral movement. Pull copies from the SIEM and check the DC for the same source IP and account.
+- Type 8 over unencrypted HTTP leaves the password visible in network captures. It is rare on modern systems but still shows up with legacy IIS apps.
+- Logon type cannot tell you the tool. Pair it with process creation (4688 or Sysmon 1) and service installation events (4697, 7045).
+
+## Verification checklist
+
+- [ ] Every interesting 4624 has its `LogonType`, `User`, `SrcIP`, and `LogonId` recorded.
+- [ ] You matched 4625 failures immediately before the success.
+- [ ] You checked 4672 and 4648 within a few seconds of the 4624.
+- [ ] You paired logon and logoff by `TargetLogonId` with 4634/4647.
+- [ ] You compared source IPs against the asset list and VPN ranges.
+- [ ] You exported the EVTX before any remediation changed host state.
+
+To test type 9 in a lab, run `runas /netonly /user:corp\alice cmd.exe` on `WS-LAB01` and then try `dir \\DC01.corp.local\SYSVOL`. Confirm the 4648 shows the explicit credential use and 4624 shows type 9.

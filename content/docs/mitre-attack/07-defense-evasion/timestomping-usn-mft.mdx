@@ -1,0 +1,78 @@
+---
+title: "Timestomping Detection via USN and MFT"
+description: "Compare MFT and USN journal records to detect changed file timestamps."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0005 Defense Evasion"
+techniqueIds:
+  - T1070.006
+tags:
+  - defense-evasion
+  - timestomping
+  - mft
+  - usn
+updated: "2026-12-30"
+---
+
+Spot timestomping by comparing the $STANDARD_INFORMATION timestamps in the MFT with the $FILE_NAME timestamps and the USN journal, and by finding files whose creation time is earlier than the volume or parent folder. This maps to T1070.006.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| MFT | `C:\$MFT` |
+| USN journal | `C:\$Extend\$UsnJrnl:$J` |
+| USN metadata | `C:\$Extend\$UsnJrnl:$Max` |
+| LNK target times | `Recent\*.lnk (target timestamps)` |
+| Prefetch run time | `C:\Windows\Prefetch\*.pf` |
+
+## What It Records
+
+- $STANDARD_INFORMATION: Created, Modified, MFT Changed, Accessed, which attackers can edit.
+- $FILE_NAME: timestamps set at file creation, which are much harder to forge.
+- USN journal entries: USN, file reference number, parent, timestamp, reason flags such as FILE_CREATE and BASIC_INFO_CHANGE.
+- Mismatch: SI timestamps earlier than the USN CREATE entry for the same file.
+
+## How to Query
+
+```powershell
+MFTECmd.exe -f C:\Cases\WS-LAB01\$MFT --csv C:\Cases --csvf mft.csv
+MFTECmd.exe -f C:\Cases\WS-LAB01\$J --csv C:\Cases --csvf usn.csv
+```
+
+```powershell
+Import-Csv C:\Cases\mft.csv | Where-Object { $_.FileName -match 'lab' } |
+  Select-Object FullPath, Created0x10, LastModified0x10, Created0x30, LastModified0x30, ParentPath |
+  Format-List
+```
+
+```powershell
+Import-Csv C:\Cases\usn.csv | Where-Object { $_.Name -eq 'labtool.exe' } |
+  Sort-Object UpdateTimestamp | Select-Object UpdateTimestamp, Name, Reason, ParentPath
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 2 (FileCreateTime) records a change to file creation time
+- Security Event ID 4663 (Object Access) if file handle auditing is on
+- File system auditing Event ID 4656 for timestamp change access
+
+## Timestamps & Caveats
+
+- Timestomping changes $STANDARD_INFORMATION only. The $FILE_NAME timestamps stay as originally written, which is why the 0x10 vs 0x30 compare works.
+- USN journal is limited in size and rolls over, so pull it early.
+- Casting timestamps to `1980-01-01` or `1970-01-01` is easy to spot, but skilled attackers copy an existing file's times.
+- A created time earlier than the parent directory or the Windows install date is still a valid lead.
+
+## Lab Verification
+
+1. On WS-LAB01, create `C:\Users\Public\labtime.txt` and record its creation time.
+2. Run `Set-ItemProperty` or a tool that sets CreationTime to `2020-01-01`.
+3. Compare `Created0x10` with `Created0x30` in MFTECmd CSV and check for Sysmon Event 2.
+
+## False Positives & Evasion
+
+- Copy tools and some installers preserve timestamps on purpose, and archive extraction can restore them.
+- Backup restores and robocopy with /DCOPY:T copy timestamps from source, which is legitimate.
+- Attackers can also clear the USN journal with fsutil or delete it, which itself is an evasion signal.

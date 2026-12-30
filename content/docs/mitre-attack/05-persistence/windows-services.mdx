@@ -1,0 +1,75 @@
+---
+title: "Windows Services"
+description: "Inspect service registry keys, ImagePath values, and Service Control Manager events."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0003 Persistence"
+techniqueIds:
+  - T1543.003
+tags:
+  - persistence
+  - services
+  - registry
+  - dfir
+updated: "2026-12-30"
+---
+
+Find new or modified services that launch attacker code as SYSTEM at boot. Service creation is used both for persistence (T1543.003) and for lateral movement tooling such as PsExec.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Services key | `HKLM\SYSTEM\CurrentControlSet\Services\<Name>` |
+| ImagePath | `HKLM\SYSTEM\CurrentControlSet\Services\<Name>\ImagePath` |
+| ServiceDll | `HKLM\SYSTEM\CurrentControlSet\Services\<Name>\Parameters\ServiceDll` |
+| SCM log | `C:\Windows\System32\winevt\Logs\System.evtx` |
+
+## What It Records
+
+- ImagePath, which can be a normal exe, `svchost -k` group, or a command with arguments.
+- Start type (2 auto, 3 manual, 4 disabled) and ObjectName account.
+- ServiceDll for svchost-hosted services, and the ServiceDll path should usually be in System32.
+- Description, DisplayName, and key LastWriteTime.
+
+## How to Query
+
+```powershell
+Get-CimInstance Win32_Service | Where-Object { $_.PathName -match 'Users|Temp|ProgramData|Public|powershell|cmd' } |
+  Select-Object Name, DisplayName, PathName, StartMode, StartName |
+  Format-Table -Wrap -AutoSize
+```
+
+```powershell
+reg query "HKLM\SYSTEM\CurrentControlSet\Services" /s /f "powershell" /d
+```
+
+```powershell
+EvtxECmd.exe -f C:\Cases\WS-LAB01\System.evtx --csv C:\Cases --csvf system.csv
+```
+
+## Related Event Logs
+
+- System Event ID 7045 (Service installed) in the System log
+- System Event ID 7036 (Service started or stopped)
+- Security Event ID 4697 (Service installed) if audit policy enables it
+- Sysmon Event ID 1 (ProcessCreate) with services.exe as parent
+
+## Timestamps & Caveats
+
+- 7045 gives the service file name and account, but the event is written by the SCM in local time on older builds.
+- Service names can be copied from a real service. Compare ImagePath with the known good path.
+- ImagePath can be changed in place without creating a new service, which only 4697 or registry monitoring catches.
+
+## Lab Verification
+
+1. On WS-LAB01 as admin, run `sc.exe create LabSvc binPath= "cmd.exe /c echo lab" start= demand`.
+2. Look for Event ID 7045 in System.evtx and confirm the LabSvc entry with its binPath.
+3. Run `sc.exe delete LabSvc` when done.
+
+## False Positives & Evasion
+
+- Legitimate installers create services with runner binaries under Program Files or ProgramData.
+- Some backup and monitoring agents use script wrappers in their binPath.
+- Attackers use a service name close to a Windows service or point ImagePath at a renamed binary in System32.

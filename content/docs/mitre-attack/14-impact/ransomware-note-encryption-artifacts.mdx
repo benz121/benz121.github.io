@@ -1,0 +1,77 @@
+---
+title: "Ransomware Note and Encryption Artifacts"
+description: "Find ransom notes, encrypted file extensions, and bulk file changes left by ransomware."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0040 Impact"
+techniqueIds:
+  - T1486
+tags:
+  - impact
+  - ransomware
+  - encryption
+  - dfir
+updated: "2026-12-30"
+---
+
+Locate ransom notes and the file changes left after encryption, and build a timeline of which folders were hit and in what order. This covers T1486 and the data encrypted for impact.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Common note names | `README.txt, RECOVER.txt, DECRYPT_FILES.html, *.hta, HOW_TO_RECOVER*` |
+| Encrypted files | `C:\Users\**\*.locked, *.encrypted, or other custom extensions` |
+| File marker | `Encrypted files usually have the original name plus a new extension` |
+| User data | `C:\Users\alice\Documents, Desktop, Pictures` |
+| Backup state | `vssadmin list shadows and C:\Windows\System32\config\RegBack` |
+
+## What It Records
+
+- Ransom note files: name, location, creation time, and text content with the bitcoin address or contact channel.
+- Enhanced file extension and original file name, which helps match encrypted files back to the source.
+- Creation and modification time clusters: many files modified within minutes of each other.
+- A dropped wallpaper or text file under the user profile or Public folder.
+
+## How to Query
+
+```powershell
+Get-ChildItem C:\Users -Recurse -File -Include *README*,*RECOVER*,*DECRYPT*,*.hta -ErrorAction SilentlyContinue |
+  Select-Object FullName, Length, CreationTime | Sort-Object CreationTime -Descending | Select-Object -First 40
+```
+
+```powershell
+Get-ChildItem C:\Users\alice\Documents -Recurse -File -ErrorAction SilentlyContinue |
+  Group-Object Extension | Sort-Object Count -Descending | Select-Object -First 15 Name, Count
+```
+
+```powershell
+Get-ChildItem C:\Users\alice -Recurse -File -ErrorAction SilentlyContinue |
+  Sort-Object LastWriteTime | Select-Object -First 30 FullName, LastWriteTime
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 11 (FileCreate) for notes and encrypted files
+- Security Event ID 4688 (Process Creation) for the encryptor and the note writer
+- Sysmon Event ID 1 (ProcessCreate) and Event ID 3 (NetworkConnect) for the C2 or payment site
+- Microsoft-Windows-Defender/Operational Event ID 1116 and 1117 for detected ransomware behavior
+
+## Timestamps & Caveats
+
+- Ransomware often deletes the note after encryption, or changes notes across folders. Search by content as well as name.
+- Some ransomware keeps a process running and encrypts slowly, so the file timeline may span hours.
+- Do not boot the host. Copy files from an image or from a read-only mount to preserve the note and the encrypted data.
+
+## Lab Verification
+
+1. In a lab VM, create `C:\Users\Public\ransomtest\note.txt` and a few `.labenc` files to mimic a note and encrypted files.
+2. Run the note listing and extension group queries and confirm the note and the new extension appear.
+3. Check the creation times and confirm the note is the newest file in the folder.
+
+## False Positives & Evasion
+
+- Legitimate software can create new file extensions, but not in bulk across user folders within minutes.
+- Backup tools change many file timestamps during restore. Compare with backup job logs.
+- Attackers use intermittent encryption, rename files without changing extension, or corrupt only the first blocks, which still shows a bulk file write pattern.

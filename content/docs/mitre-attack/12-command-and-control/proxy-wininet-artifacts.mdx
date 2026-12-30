@@ -1,0 +1,81 @@
+---
+title: "WinINET and WinHTTP Proxy Artifacts"
+description: "Check WinINET, WinHTTP, and .NET proxy settings for changed proxy configuration or PAC files."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0011 Command and Control"
+techniqueIds:
+  - T1090
+tags:
+  - command-and-control
+  - proxy
+  - registry
+  - dfir
+updated: "2026-12-30"
+---
+
+Find proxy settings changed by an attacker to redirect traffic through a proxy or PAC file, which sits under T1090 and also affects how other Windows tools reach the internet.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| WinINET user proxy | `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` |
+| WinINET machine proxy | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings` |
+| AutoConfigURL | `Internet Settings\AutoConfigURL (PAC file URL)` |
+| WinHTTP proxy | `netsh winhttp show proxy` |
+| WinHTTP registry | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Connections` |
+| WinRM proxy | `winrm get winrm/config/client` |
+
+## What It Records
+
+- ProxyEnable and ProxyServer values: host:port or per-protocol entries.
+- AutoConfigURL, the PAC file location, which can point to an attacker host.
+- ProxyOverride and the connections keys for dial-up or VPN entries.
+- WinHTTP proxy applied by netsh, which is separate from the user proxy and affects services run as SYSTEM.
+
+## How to Query
+
+```powershell
+Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" |
+  Select-Object ProxyEnable, ProxyServer, ProxyOverride, AutoConfigURL
+Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings" |
+  Select-Object ProxyEnable, ProxyServer, AutoConfigURL
+```
+
+```cmd
+netsh winhttp show proxy
+```
+
+```powershell
+reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Connections" /s
+```
+
+```powershell
+Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" | Select-Object -Property * | Out-String
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 13 (RegistryValueSet) for Internet Settings changes
+- Security Event ID 4688 (Process Creation) for netsh.exe with winhttp set proxy
+- WinHTTP Web Proxy Auto-Discovery events in Microsoft-Windows-Diagnosis-NetTrace or WinINET logs
+
+## Timestamps & Caveats
+
+- Proxy settings are legitimate on enterprise networks and change through GPO. Confirm the value in a baseline before flagging.
+- HKCU proxy is used by browsers and WinINET components. Services and many installers use WinHTTP, so check both.
+- A PAC file can be hosted remotely and can be updated to send only attacker traffic to a proxy.
+
+## Lab Verification
+
+1. On WS-LAB01, run `netsh winhttp set proxy 192.0.2.10:8080`.
+2. Run `netsh winhttp show proxy` and confirm the proxy address is listed.
+3. Check registry values and run `netsh winhttp reset proxy` when finished.
+
+## False Positives & Evasion
+
+- Corporations use proxy settings for web filtering, so a proxy value is expected on most hosts.
+- VPN clients and portable browsers sometimes write their own proxy keys.
+- Attackers use a PAC file or a startup script that sets a proxy and removes it afterward, so check registry change audit and process creation around the time.

@@ -1,0 +1,145 @@
+---
+title: Windows Defender Operational Log
+description: Triage detections, quarantines, exclusions, and protection-state changes in Microsoft-Windows-Windows Defender/Operational.
+os:
+  - windows
+category: event-logs
+channel: Microsoft-Windows-Windows Defender/Operational
+tags:
+  - event-logs
+  - defender
+  - windows
+  - antivirus
+updated: "2026-12-30"
+---
+
+Use the Defender operational log to see what Defender found, what it did about it, and who turned it off. Event 1116 names the threat and the file, 1117 records the action, and 5001/5007/5010/5012 expose protection that was disabled or reconfigured.
+
+The channel is enabled by default. If Defender is in passive mode (third-party AV present) or the service is stopped, some IDs stop appearing, so check the protection state first.
+
+## File Location & Enablement
+
+| Item | Value |
+| --- | --- |
+| Channel | `Microsoft-Windows-Windows Defender/Operational` |
+| File | `C:\Windows\System32\winevt\Logs\Microsoft-Windows-Windows Defender%4Operational.evtx` |
+| Counterpart | Events appear in `Security` when sent by Defender for Endpoint, but locally they live in this channel |
+| Default state | On, unless the Defender service is disabled by policy |
+
+```powershell
+# Confirm the channel and the service
+Get-WinEvent -ListLog 'Microsoft-Windows-Windows Defender/Operational' |
+  Select-Object LogName, IsEnabled, RecordCount
+Get-Service WinDefend, WdNisSvc, Sense | Select-Object Name, Status
+
+# Show current protection flags through PowerShell
+Get-MpComputerStatus | Select-Object AntivirusEnabled, RealTimeProtectionEnabled, BehaviorMonitorEnabled, AntispywareEnabled
+```
+
+## When to Use It
+
+- Confirm a live malware incident or a benign detection that alerted a user on `WS-LAB01`.
+- Identify exclusions added by a threat actor (5007) or protection toggled off (5001, 5010, 5012).
+- Find when a file landed vs when it was quarantined (1116 and 1117 plus file creation).
+- Track signature age (2000/2001) during an outage, so you know whether Defender was blind.
+
+## Key Event IDs
+
+| Event ID | Meaning | Forensic value |
+| --- | --- | --- |
+| 1000 / 1001 / 1002 | Scan started / finished / stopped | Scan coverage and timing |
+| 1006 / 1007 / 1008 | Malware detected, action taken, action failed (older family) | Use with 1116-1119 when you see both families |
+| 1015 | Suspicious behavior detected | Behavior-based detection, not signature |
+| 1116 | Malware or unwanted software detected | Threat name, file path, process, user |
+| 1117 | Action taken on a detection | Quarantine, remove, clean, block, allow |
+| 1118 / 1119 | Action failed, non-critical / critical | Failed remediation is not a clean host |
+| 1120 | Hash for threat resource | Only with ThreatFileHashLogging policy |
+| 1121 / 1122 | ASR rule blocked / audited | Attack Surface Reduction hits |
+| 1123 / 1124 | Controlled folder access blocked / audited | Ransomware write attempts |
+| 1129 | User override of a block | User knowingly allowed something |
+| 2000 / 2001 | Signature update succeeded / failed | Did the signature version change on schedule |
+| 5001 | Real-time protection disabled | High-signal tampering, check the user |
+| 5004 | Real-time protection configuration changed | Feature-level changes |
+| 5007 | Configuration changed | Exclusions, scan settings, old and new values |
+| 5010 / 5012 | Scanning for malware / viruses disabled | Protection turned off |
+| 5013 | Tamper protection blocked a change | Attempted change that failed |
+
+## Example Forensic Queries
+
+```powershell
+# Helper: map EventData names to values
+function Get-MpData([System.Diagnostics.Eventing.Reader.EventRecord]$evt) {
+  $h = @{}
+  foreach ($d in ([xml]$evt.ToXml()).Event.EventData.Data) { $h[$d.Name] = $d.'#text' }
+  $h
+}
+
+# Detections and the action taken, newest first
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; Id=1116,1117,1118,1119} |
+  ForEach-Object { $d = Get-MpData $_; [pscustomobject]@{ Time=$_.TimeCreated; Id=$_.Id
+    Threat=$d.'Threat Name'; Path=$d.Path; Action=$d.Action;
+    Process=$d.'Process Name'; User=$d.'User Name' } }
+```
+
+```powershell
+# Protection disabled or configuration changed
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; Id=5001,5004,5007,5010,5012,5013} |
+  ForEach-Object { $d = Get-MpData $_; [pscustomobject]@{ Time=$_.TimeCreated; Id=$_.Id
+    Old=$d.'Old Value'; New=$d.'New Value'; User=$d.'User Name' } }
+```
+
+```powershell
+# ASR and controlled folder access hits
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; Id=1121,1122,1123,1124} |
+  ForEach-Object { $d = Get-MpData $_; [pscustomobject]@{ Time=$_.TimeCreated; Id=$_.Id
+    Rule=$d.'Rule ID'; Path=$d.Path; Process=$d.'Process Name' } }
+```
+
+```powershell
+# Signature version drift and update failures
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; Id=2000,2001} -MaxEvents 20 |
+  Select-Object TimeCreated, Id, Message
+```
+
+```powershell
+# Export and parse offline
+wevtutil epl 'Microsoft-Windows-Windows Defender/Operational' C:\Evidence\evtx\Defender.evtx
+EvtxECmd.exe -f C:\Evidence\evtx\Defender.evtx --csv C:\Evidence\out --csvf defender.csv
+```
+
+## Lab Check
+
+1. On `WS-LAB01`, trigger a harmless EICAR test file to exercise 1116 and 1117:
+
+```powershell
+# EICAR test string, Defender should quarantine it
+$eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+Set-Content -Path C:\Users\alice\Downloads\eicar.com -Value $eicar -Encoding ASCII
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; Id=1116,1117} -MaxEvents 4 |
+  Select-Object TimeCreated, Id, Message
+```
+
+2. Add and then remove an exclusion through PowerShell to generate 5007:
+
+```powershell
+Add-MpPreference -ExclusionPath 'C:\Tools'
+Remove-MpPreference -ExclusionPath 'C:\Tools'
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; Id=5007} -MaxEvents 4 |
+  Select-Object TimeCreated, Id, Message
+```
+
+3. Disable real-time protection on a snapshot and confirm 5001, then re-enable and confirm the state returns.
+
+## False Positives & Evasion Notes
+
+- Admins temporarily disabling real-time protection to run an installer creates 5001 on a healthy host; look at the user and the follow-up actions before calling it malicious.
+- Exclusions (5007) are frequently added by EDR agents, backup software, and developer tools. Confirm against the software inventory.
+- ASR (1121) and controlled folder access (1123) fire on legitimate scripts and build tools. Check the rule GUID against the blocking rules list.
+- Evasion: an attacker with admin rights can add an exclusion (5007) and then drop a known payload that never triggers 1116. Absence of detections after a 5007 is the risk.
+- Evasion: `Set-MpPreference -DisableRealtimeMonitoring` or a GPO can disable protection; the 5001 and 5012 combination gives the time and user.
+- Evasion: tamper protection blocks changes and emits 5013. If tamper protection is off in an environment where it should be on, check the policy.
+- Evasion: 1116 without a matching 1117 can mean the action failed, the user was notified but did not allow, or the host was isolated mid-action. Do not assume it was contained.
+
+## Pairs With
+
+Correlate 1116 with Sysmon 1 and 11 for the process and file creation, with Application 1000 if the threat crashed, and with Security 4688 for the user context running the payload.

@@ -1,0 +1,77 @@
+---
+title: "Zone.Identifier ADS (Mark of the Web)"
+description: "Check the Zone.Identifier alternate data stream to confirm how a file entered the host."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0001 Initial Access"
+techniqueIds:
+  - T1566.001
+tags:
+  - initial-access
+  - mark-of-the-web
+  - ads
+  - phishing
+updated: "2026-12-30"
+---
+
+Use the Zone.Identifier stream to confirm whether a file was downloaded from the internet or saved from email, and from which URL. It is the fastest way to separate a web or email delivered attachment from a locally created file in a T1566.001 case.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| ADS syntax | `<file>:Zone.Identifier` |
+| Outlook attachment cache | `C:\Users\alice\AppData\Local\Microsoft\Windows\INetCache\Content.Outlook` |
+| Downloads | `C:\Users\alice\Downloads\*` |
+| Temp | `C:\Users\alice\AppData\Local\Temp\*` |
+
+## What It Records
+
+- ZoneId: 0 local computer, 1 intranet, 2 trusted sites, 3 internet, 4 restricted sites.
+- HostUrl or ReferrerUrl: the source URL or email host.
+- ReferrerUrl sometimes holds the webmail or download origin.
+- Presence of the stream on archives or ISO files, which then carry MOTW to extracted children on modern Windows.
+
+## How to Query
+
+```powershell
+Get-ChildItem C:\Users\alice\Downloads, C:\Users\alice\AppData\Local\Temp -Recurse -File -ErrorAction SilentlyContinue |
+  ForEach-Object {
+    $z = Get-Content -LiteralPath $_.FullName -Stream Zone.Identifier -ErrorAction SilentlyContinue
+    if ($z) { [pscustomobject]@{ File = $_.FullName; Zone = ($z -join "; ") } }
+  } | Format-List
+```
+
+```cmd
+dir /r "C:\Users\alice\Downloads"
+```
+
+```powershell
+Get-Content "C:\Users\alice\Downloads\invoice.pdf:Zone.Identifier"
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 15 (FileCreateStreamHash) records the Zone.Identifier content and hash
+- Security Event ID 4688 (Process Creation) when the user opens the file
+- Microsoft-Windows-SmartScreen/Operational Event IDs if Defender SmartScreen is enabled
+
+## Timestamps & Caveats
+
+- The stream is removed by some browsers, by unblocking in file properties, or by copying to a FAT32 USB drive.
+- Attackers can clear the stream with `Unblock-File` or by writing the file directly, so absence does not mean local origin.
+- The stream sits in the file's ADS and is stored in the MFT, so recover it from the image, not from a copy tool that drops ADS.
+- ZoneId 3 only tells you internet source. HostUrl is the useful part when present.
+
+## Lab Verification
+
+1. On WS-LAB01, download a small file with `Invoke-WebRequest https://example.org/test.txt -OutFile C:\Users\alice\Downloads\test.txt`.
+2. Run `Get-Content C:\Users\alice\Downloads\test.txt:Zone.Identifier` and confirm ZoneId=3 and HostUrl are present.
+3. Open file Properties and confirm the Unblock checkbox is shown.
+
+## False Positives & Evasion
+
+- Any browser download, including drivers and installers, carries the stream.
+- Email clients add the stream to attachments saved from Outlook or webmail.
+- Attackers deliver files in ISO, VHD, or password protected ZIP, or instruct users to click Unblock, to strip or hide MOTW.

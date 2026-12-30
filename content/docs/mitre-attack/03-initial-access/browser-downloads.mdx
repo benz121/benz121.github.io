@@ -1,0 +1,75 @@
+---
+title: "Browser Download Records"
+description: "Read browser download history to trace files that entered the host from the web."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0001 Initial Access"
+techniqueIds:
+  - T1189
+tags:
+  - initial-access
+  - browser
+  - downloads
+  - dfir
+updated: "2026-12-30"
+---
+
+Find which files were downloaded from the web, from which URL, and where they were saved. Use it to confirm drive-by or malicious link downloads under T1189 and to tie the file to the account that was logged in.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Chrome downloads | `%LOCALAPPDATA%\Google\Chrome\User Data\Default\History (downloads tables)` |
+| Edge downloads | `%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\History` |
+| Firefox downloads | `%APPDATA%\Mozilla\Firefox\Profiles\<profile>\places.sqlite (moz_annos)` |
+| Download folder | `C:\Users\alice\Downloads` |
+| Downloaded executables | `C:\Users\alice\Downloads\*.exe` |
+
+## What It Records
+
+- downloads table: current_path, target_path, tab_url, tab_referrer_url, total_bytes, start_time, end_time, state.
+- downloads_url_chains: the redirect chain from click to final URL.
+- Firefox moz_annos with anno_attribute_id pointing at the download destination annotation.
+- File hash and MOTW of the saved file from the file system.
+
+## How to Query
+
+```sql
+sqlite3 "%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\History" "SELECT current_path, tab_url, tab_referrer_url, total_bytes, datetime(start_time/1000000-11644473600,'unixepoch') AS started FROM downloads ORDER BY start_time DESC LIMIT 30;"
+```
+
+```sql
+sqlite3 "%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\History" "SELECT d.id, c.url FROM downloads d JOIN downloads_url_chains c ON d.id=c.id ORDER BY d.id DESC;"
+```
+
+```powershell
+Get-ChildItem C:\Users\alice\Downloads -File | Sort-Object CreationTime -Descending | Select-Object -First 20 Name, Length, CreationTime
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 11 (FileCreate) for the downloaded file
+- Sysmon Event ID 15 (FileCreateStreamHash) for the Zone.Identifier stream
+- Proxy or firewall logs for the source URL and bytes transferred
+- Microsoft-Windows-SmartScreen/Operational Event IDs for reputation checks
+
+## Timestamps & Caveats
+
+- Browser history databases are locked while the browser runs. Copy History plus the -wal file and open the copy.
+- Downloads made in InPrivate or Incognito windows are not written to the normal history tables.
+- current_path can differ from the final location if the user moved the file afterward.
+- Chrome and Edge store times in microseconds since 1601. Firefox uses Unix epoch seconds or microseconds in places.sqlite.
+
+## Lab Verification
+
+1. On WS-LAB01 in Edge, download `https://example.org/lab-download.zip`.
+2. Query the downloads table and confirm current_path points to the Downloads folder and tab_url matches the source.
+3. Run `Get-Item` on the downloaded file and confirm CreationTime lines up with start_time.
+
+## False Positives & Evasion
+
+- Normal user downloads and software updates dominate the table.
+- Browser auto-updaters and PDF viewers write their own download rows.
+- Attackers deliver payloads over a chat app, USB, or an existing compromised site and wipe History after use.

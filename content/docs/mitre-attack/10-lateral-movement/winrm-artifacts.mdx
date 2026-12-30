@@ -1,0 +1,77 @@
+---
+title: "WinRM and PowerShell Remoting Artifacts"
+description: "Read WinRM service logs, PowerShell remoting logs, and configuration to spot remote sessions."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0008 Lateral Movement"
+techniqueIds:
+  - T1021.006
+tags:
+  - lateral-movement
+  - winrm
+  - powershell
+  - dfir
+updated: "2026-12-30"
+---
+
+Find inbound and outbound WinRM sessions and the commands run inside them. WinRM runs over HTTP or HTTPS, often on port 5985 or 5986, and is T1021.006.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| WinRM service log | `C:\Windows\System32\winevt\Logs\Microsoft-Windows-WinRM%4Operational.evtx` |
+| WinRM config | `wsman:localhost\Client\DefaultClientConfiguration and Service\Root\Shell` |
+| Listener | `wsman enumerate winrm/config/listener` |
+| Background job logs | `C:\ProgramData\Microsoft\Windows\PowerShell\Transcription\*` |
+| LocalAccountTokenFilterPolicy | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\LocalAccountTokenFilterPolicy` |
+
+## What It Records
+
+- WinRM operational Event 6 (Creating WSMan shell), 11 (Creating command), 15 (Sending command), 169 (User authenticated).
+- Security 4624 Logon Type 3 and 4648 for the user running remote commands.
+- PowerShell Operational Event 4104 on the destination if Script Block Logging is enabled.
+- Transcription files under ProgramData when transcription is enabled.
+
+## How to Query
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-WinRM/Operational'; Id=6,11,15,169} -ErrorAction SilentlyContinue |
+  Select-Object -First 30 TimeCreated, Id, Message
+```
+
+```cmd
+winrm enumerate winrm/config/listener
+winrm get winrm/config/client
+```
+
+```powershell
+Get-ChildItem "C:\ProgramData\Microsoft\Windows\PowerShell\Transcription" -Recurse -ErrorAction SilentlyContinue |
+  Select-Object FullName, Length, LastWriteTime
+```
+
+## Related Event Logs
+
+- Microsoft-Windows-WinRM/Operational Event IDs 6, 11, 15, 169, and 91
+- Security Event ID 4624 Logon Type 3 from the source IP
+- Microsoft-Windows-PowerShell/Operational Event ID 4104 on the destination
+- Microsoft-Windows-PowerShell/Operational Event ID 40962 and 40963 for PowerShell remoting runspaces
+
+## Timestamps & Caveats
+
+- WinRM uses HTTP by default and port 5985, so it blends with normal web traffic on the wire. The client port is ephemeral.
+- Some Windows Server features and SCCM use WinRM constantly, so baseline the traffic first.
+- WinRM logs roll quickly and only exist if WinRM is running on the host. Client-side evidence is often only in PowerShell operational logs.
+
+## Lab Verification
+
+1. On WS-LAB01 as admin, run `Invoke-Command -ComputerName DC01.corp.local -ScriptBlock { Get-Date }`.
+2. Check `Microsoft-Windows-WinRM/Operational` on DC01.corp.local for Event 6, 11, and 15.
+3. Confirm Security 4624 Logon Type 3 on DC01.corp.local from WS-LAB01.
+
+## False Positives & Evasion
+
+- Server management, SCCM, and DSC pull clients use WinRM all day.
+- Admin scripts and Windows Admin Center also open WinRM sessions.
+- Attackers use WinRM from a compromised admin account, or switch to WMI and PsExec. Check egress port 5985 on the firewall.

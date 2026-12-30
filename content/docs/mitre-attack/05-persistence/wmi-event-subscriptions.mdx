@@ -1,0 +1,76 @@
+---
+title: "WMI Event Subscriptions"
+description: "Inspect WMI permanent event subscriptions for fileless persistence."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0003 Persistence"
+techniqueIds:
+  - T1546.003
+tags:
+  - persistence
+  - wmi
+  - fileless
+  - dfir
+updated: "2026-12-30"
+---
+
+Find permanent WMI event subscriptions that run an action on a trigger. This is T1546.003 and leaves no service or Run key, just three WMI objects in the repository.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Namespace | `root\subscription` |
+| EventFilter | `root\subscription:__EventFilter` |
+| EventConsumer | `root\subscription:CommandLineEventConsumer or ActiveScriptEventConsumer` |
+| Binding | `root\subscription:__FilterToConsumerBinding` |
+| Repository | `C:\Windows\System32\wbem\Repository\OBJECTS.DATA` |
+
+## What It Records
+
+- EventFilter Query, for example `SELECT * FROM __InstanceModificationEvent WITHIN 60 WHERE TargetInstance ISA 'Win32_PerfFormattedData_PerfOS_System'`.
+- Consumer CommandLineTemplate or ScriptText plus the consumer name.
+- Binding that ties a filter to a consumer, with CreatorSID.
+- File time in the repository file, plus the object creation time if available.
+
+## How to Query
+
+```powershell
+Get-CimInstance -Namespace root/subscription -ClassName __EventFilter | Select-Object Name, Query, CreatorSID | Format-List
+Get-CimInstance -Namespace root/subscription -ClassName CommandLineEventConsumer | Select-Object Name, CommandLineTemplate | Format-List
+Get-CimInstance -Namespace root/subscription -ClassName ActiveScriptEventConsumer | Select-Object Name, ScriptText | Format-List
+Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding | Select-Object Filter, Consumer | Format-List
+```
+
+```cmd
+wmic /namespace:\\root\subscription PATH __FilterToConsumerBinding get /all
+```
+
+```powershell
+python -m wmi_persistence --path C:\Cases\WS-LAB01\Repository\OBJECTS.DATA
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 19, 20, and 21 (WmiEventFilter, WmiEventConsumer, WmiEventConsumerToFilter)
+- Microsoft-Windows-WMI-Activity/Operational Event ID 5857, 5860, 5861
+- Security Event ID 4688 (Process Creation) when the consumer spawns a process
+
+## Timestamps & Caveats
+
+- The WMI repository is a binary database. For offline images, use a WMI parser or mount the image and query the namespace with a tool that reads OBJECTS.DATA.
+- Subscriptions survive reboots and are stored outside the registry keys admins usually check.
+- Sysmon 19 to 21 only logs subscriptions created during its own run, so existing ones need the offline parse.
+
+## Lab Verification
+
+1. On WS-LAB01 as admin, create a filter and a CommandLineEventConsumer that runs `cmd.exe /c echo wmitest > C:\Users\Public\wmi.txt`.
+2. Run the Get-CimInstance commands above and confirm the filter, consumer, and binding.
+3. Check Sysmon 19 to 21 if Sysmon is installed, then remove the binding and objects.
+
+## False Positives & Evasion
+
+- Some management agents (SCCM, monitoring tools) create legitimate WMI subscriptions.
+- Fake entries with a benign filter name are common, so read the query and consumer body.
+- Attackers use ActiveScriptEventConsumer or run the subscription once and delete it.

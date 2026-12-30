@@ -1,0 +1,20 @@
+{
+  "title": "MITRE ATT&CK Windows Artifacts",
+  "pages": [
+    "index",
+    "01-reconnaissance",
+    "02-resource-development",
+    "03-initial-access",
+    "04-execution",
+    "05-persistence",
+    "06-privilege-escalation",
+    "07-defense-evasion",
+    "08-credential-access",
+    "09-discovery",
+    "10-lateral-movement",
+    "11-collection",
+    "12-command-and-control",
+    "13-exfiltration",
+    "14-impact"
+  ]
+}

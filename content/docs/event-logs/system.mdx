@@ -1,0 +1,131 @@
+---
+title: System Event Log
+description: Reconstruct service installs, driver loads, boot events, and log service tampering from System.evtx.
+os:
+  - windows
+category: event-logs
+channel: System
+tags:
+  - event-logs
+  - system
+  - windows
+  - dfir
+updated: "2026-12-30"
+---
+
+The System log records events about the OS itself: services, drivers, boot and shutdown, and the running state of the event log service. Use it to spot a newly installed service, a driver that fails to load, or evidence that logging was stopped or cleared.
+
+It is enabled by default and requires no audit policy. Treat it as the background track that keeps the Security log honest.
+
+## File Location & Enablement
+
+| Item | Value |
+| --- | --- |
+| Channel | `System` |
+| File | `C:\Windows\System32\winevt\Logs\System.evtx` |
+| Default size | 20 MB (wraps, older records overwritten) |
+| Required policy | None, on by default |
+
+```powershell
+Get-WinEvent -ListLog System | Select-Object LogName, IsEnabled, MaximumSizeInBytes, RecordCount, LogMode
+wevtutil sl System /ms:104857600   # widen in a lab to hold the session
+```
+
+## When to Use It
+
+- Correlate a service install (7045) with Security 4697 and a process creation in Sysmon.
+- Find why a driver did not load or a service crashed at boot.
+- Rebuild the power and boot timeline around a log tampering event.
+- Confirm the event log service was stopped or restarted during an attack window.
+
+## Key Event IDs
+
+| Event ID | Meaning | Forensic value |
+| --- | --- | --- |
+| 6005 | Event log service started | Marks after a reboot or service restart |
+| 6006 | Event log service stopped | Clean shutdown, or a gap before an attack |
+| 6008 | Unexpected shutdown | Hard power-off or crash, check 1074 too |
+| 6013 | Uptime report | When the box was last booted |
+| 7045 | Service install | New persistent service, correlate with Security 4697 |
+| 7000 | Service start failed | Broken or tampered service config |
+| 7001 | Service dependency failed | Startup failures, competing services |
+| 7036 | Service state transition | Running/stopped transitions for a service |
+| 7038 | Service failed to run as configured | User-rights issue, abused account check |
+| 7040 | Service start type changed | Auto to disabled tampering, or the reverse |
+| 104 | Event log was cleared | Same host, same time as Security 1102 |
+| 1074 | System shutdown initiated | Who initiated and why |
+| 41 | Kernel-Power unexpected shutdown | Hard crash or forced power removal |
+
+## Example Forensic Queries
+
+```powershell
+# Helper: read named fields
+function Get-SysData([System.Diagnostics.Eventing.Reader.EventRecord]$evt) {
+  $h = @{}
+  foreach ($d in ([xml]$evt.ToXml()).Event.EventData.Data) { $h[$d.Name] = $d.'#text' }
+  $h
+}
+
+# Newly installed services in a window (persistence hunting)
+Get-WinEvent -FilterHashtable @{LogName='System'; Id=7045; StartTime=(Get-Date).AddDays(-14)} |
+  ForEach-Object { $d = Get-SysData $_; [pscustomobject]@{ Time=$_.TimeCreated
+    Service=$d.ServiceName; Image=$d.ImagePath; Type=$d.ServiceType; Account=$d.AccountName } }
+```
+
+```powershell
+# Log service stop/start and clearing around a suspected gap
+Get-WinEvent -FilterHashtable @{LogName='System'; Id=104,6005,6006; StartTime=(Get-Date).AddDays(-7)} |
+  Select-Object TimeCreated, Id, ProviderName, Message
+```
+
+```powershell
+# Service start type changed, plus dependency failures
+Get-WinEvent -FilterHashtable @{LogName='System'; Id=7040,7001,7000} |
+  Select-Object TimeCreated, Id, Message -First 30
+```
+
+```powershell
+# Home your search to one service across all providers
+Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'} |
+  Where-Object { $_.Message -match 'MySvc' } |
+  Select-Object TimeCreated, Id, Message
+```
+
+```powershell
+# Export and parse offline
+wevtutil epl System C:\Evidence\evtx\System.evtx
+EvtxECmd.exe -f C:\Evidence\evtx\System.evtx --csv C:\Evidence\out --csvf system.csv
+```
+
+## Lab Check
+
+1. On `WS-LAB01`, install a test service from a binary you control:
+
+```powershell
+# Compiled C# that registers a Windows service, or use srvany-style DSL
+sc.exe create TestSvc binPath= C:\Tools\testsvc.exe start= auto
+sc.exe start TestSvc
+sc.exe config TestSvc start= disabled
+```
+
+2. Confirm 7045, 7036, and 7040 appear:
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='System'; Id=7045,7036,7040} |
+  Where-Object { $_.Message -match 'TestSvc' } | Select-Object TimeCreated, Id, Message
+```
+
+3. On a snapshot, run `wevtutil cl System` and confirm 104 fires, then restore.
+
+## False Positives & Evasion Notes
+
+- 7045 fires for every software installer that registers a service or a driver, so `svchost.exe` and update agents generate constant noise.
+- 6005/6006 pairs are normal around every reboot and do not imply hostile action.
+- 7001 and 7000 spikes after a botched update are routine; only chase them when a service you care about (defender, sysmon, event log) fails.
+- Evasion: stopping the event log service suppresses 6005/6006 and 104. The Event Log service can also be disabled ahead of an attack to leave no stop record.
+- Evasion: local admin can delete or trim the EVTX directly without firing 104. Compare the file size and timestamps against 6006/6005.
+- Evasion: some rootkits patch drivers at boot so a legitimate driver loads but with a rogue image. 6 in Sysmon and 7045 alone do not prove the driver is clean.
+
+## Pairs With
+
+Correlate 7045 with Security 4697 (service install) and Sysmon 6 and 11 (driver and file). Correlate 6005/6006 with Security 1102 when you suspect log clearing.

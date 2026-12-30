@@ -1,0 +1,28 @@
+---
+title: "09 Discovery"
+description: "Windows artifacts that show what a user browsed and opened, mapped to TA0007."
+os:
+  - windows
+category: mitre-attack
+tags:
+  - mitre-attack
+  - discovery
+  - dfir
+updated: "2026-12-30"
+---
+
+Discovery (TA0007) on Windows leaves traces in the shell: which folders were opened in Explorer and which files were accessed from Recent or jump lists. These help show that an attacker looked around the file system before they acted.
+The artifacts come from the user's NTUSER.DAT and UsrClass.dat plus the AutomaticDestinations folder. They are per user, so parse every profile.
+
+## Artifact Pages
+
+| Page | What it covers |
+| --- | --- |
+| [shellbags](shellbags) | Explorer folder views and navigation history, T1083. |
+| [recent-files-jump-lists](recent-files-jump-lists) | RecentDocs, LNK entries, and jump list entries for opened files and apps, T1083. |
+
+## Triage Order
+
+1. Parse UsrClass.dat and NTUSER.DAT for ShellBag keys.
+2. List Recent LNK files and AutomaticDestinations jump lists and decode targets.
+3. Compare with File Explorer access to network shares or removable drives.

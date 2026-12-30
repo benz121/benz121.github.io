@@ -1,0 +1,122 @@
+---
+title: Application Event Log
+description: Use Application.evtx for application crashes, MSI installs, third-party service events, and log source errors.
+os:
+  - windows
+category: event-logs
+channel: Application
+tags:
+  - event-logs
+  - application
+  - windows
+  - dfir
+updated: "2026-12-30"
+---
+
+Use the Application log when you need the context around software on the host: crashes, installs, a service that logged an error, or a third-party product that writes its own warnings there. It complements the System log: System covers services and boot, Application covers the programs running in user space.
+
+The channel is enabled by default. Most of the value comes from the occasional exception, so filter by provider and level rather than reading the whole file.
+
+## File Location & Enablement
+
+| Item | Value |
+| --- | --- |
+| Channel | `Application` |
+| File | `C:\Windows\System32\winevt\Logs\Application.evtx` |
+| Default size | 20 MB (wraps, older records overwritten) |
+| Required policy | None, on by default |
+
+```powershell
+Get-WinEvent -ListLog Application | Select-Object LogName, IsEnabled, MaximumSizeInBytes, RecordCount, LogMode
+wevtutil sl Application /ms:104857600
+```
+
+## When to Use It
+
+- Determine whether a suspicious binary crashed before it finished its task.
+- Map installs and side-by-side errors to a change in the environment.
+- Find a third-party AV, EDR, or backup agent that logged its own errors.
+- Check Windows Error Reporting and Application Error entries for crashes of tools used during an intrusion.
+
+## Key Event IDs
+
+| Event ID | Meaning | Forensic value |
+| --- | --- | --- |
+| 1000 | Application Error | Faulting app, module, exception code, offsets |
+| 1001 | Windows Error Reporting | WER report ID and bucket, links to crash dump collection |
+| 1002 | Application hang | App stopped responding, may show kill by user |
+| 1026 | .NET Runtime error | Managed exception, stack trace and exception text |
+| 1033 | Windows Installer installed product | MSI install per user, includes product name and version |
+| 1034 | Windows Installer removed product | MSI uninstall |
+| 11707 / 11708 | MSI install succeeded / failed per machine | Installer changes, watch for adversary-planted MSIs |
+| 8193 / 8194 | VSS writer error | Volume Shadow Copy issues, often seen when VSS is wiped |
+| 3000 | DistributedCOM server error | Service startup or permission failures |
+
+## Example Forensic Queries
+
+```powershell
+# Helper: read named data fields from a provider with structured EventData
+function Get-AppData([System.Diagnostics.Eventing.Reader.EventRecord]$evt) {
+  $h = @{}
+  foreach ($d in ([xml]$evt.ToXml()).Event.EventData.Data) { $h[$d.Name] = $d.'#text' }
+  $h
+}
+
+# Crashes and hangs in a window
+Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001,1002; StartTime=(Get-Date).AddDays(-7)} |
+  ForEach-Object { $d = Get-AppData $_; [pscustomobject]@{ Time=$_.TimeCreated; Id=$_.Id
+    App=$d.AppName; Module=$d.ModName; Exception=$d.ExceptionCode } }
+```
+
+```powershell
+# All Error-level records grouped by provider, to spot noisy third-party tools
+Get-WinEvent -FilterHashtable @{LogName='Application'; Level=1,2; StartTime=(Get-Date).AddDays(-2)} |
+  Group-Object ProviderName | Sort-Object Count -Descending | Select-Object Count, Name
+```
+
+```powershell
+# Installer activity around a change window
+Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1033,1034,11707,11708; StartTime=(Get-Date).AddDays(-1)} |
+  Select-Object TimeCreated, Id, Message
+```
+
+```powershell
+# Search one application error by name in the message
+Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000} |
+  Where-Object { $_.Message -match 'powershell|rundll32|mshta' } |
+  Select-Object TimeCreated, Message -First 10
+```
+
+```powershell
+# wevtutil export plus EvtxECmd parse
+wevtutil epl Application C:\Evidence\evtx\Application.evtx
+EvtxECmd.exe -f C:\Evidence\evtx\Application.evtx --csv C:\Evidence\out --csvf application.csv
+```
+
+## Lab Check
+
+1. On `WS-LAB01`, trigger a crash with a small throwaway program or an intentionally bad PowerShell script block, and confirm 1000 or 1026 lands:
+
+```powershell
+# .NET exception that WER can report
+Add-Type -TypeDefinition 'public class Boom { public static void Go() { throw new System.Exception("lab test"); } }'
+[Boom]::Go()
+Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1026,1000} -MaxEvents 5 |
+  Select-Object TimeCreated, Id, ProviderName, Message
+```
+
+2. Install and remove a harmless MSI and confirm 1033/1034 fire.
+3. Run `wevtutil cl Application` on a snapshot and confirm the clear is reflected in the next 6005/6006 in System.
+
+## False Positives & Evasion Notes
+
+- 1000 crashes are normal for any host with browsers, Office, and third-party agents. A single crash proves little; a cluster for one binary in a short window does.
+- Many Windows Inbox applications log 1000 and 1001 during every update; compare against the update schedule.
+- The provider name of an event is not always the affected application. Read the message for the faulting module and path.
+- Evasion: most attackers do not write here deliberately; the real risk is that legitimate crashes flood the log and push evidence out of the 20 MB buffer. Widening the log reduces that risk.
+- Evasion: 8193/8194 VSS errors are a known side effect of services that delete shadow copies. A cluster of VSS errors right before a ransom event is worth checking against vssadmin or wmic shadowcopy activity in Sysmon or Security.
+- Evasion: a file that fails to parse or a native binary without a managed exception produces no Application entry at all. Absence here is weak evidence.
+
+## Pairs With
+
+Correlate Application 1000/1001 with Sysmon 1 and 11 for the faulting path, and with System 7045 for a service that registered within the same minute.

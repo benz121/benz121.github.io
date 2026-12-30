@@ -1,0 +1,73 @@
+---
+title: "BAM and DAM"
+description: "Read Background Activity Moderator and Desktop Activity Moderator entries for last execution times."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0002 Execution"
+techniqueIds:
+  - T1059
+tags:
+  - execution
+  - bam
+  - dam
+  - registry
+updated: "2026-12-30"
+---
+
+Read BAM and DAM registry entries to get a last execution time for executables on Windows 10 and 11, which helps narrow a long timeline when Prefetch is missing.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| BAM key | `HKLM\SYSTEM\CurrentControlSet\Services\bam\State\UserSettings\<SID>` |
+| DAM key | `HKLM\SYSTEM\CurrentControlSet\Services\dam\State\UserSettings\<SID>` |
+| SYSTEM hive | `C:\Windows\System32\config\SYSTEM` |
+
+## What It Records
+
+- Value name: full executable path, for example `\Device\HarddiskVolume3\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`.
+- Value data: 8 byte FILETIME of the last execution from that user SID.
+- Entries grouped by user SID, which ties execution to an account.
+
+## How to Query
+
+```powershell
+reg load HKLM\LabSYSTEM C:\Cases\WS-LAB01\SYSTEM
+reg query "HKLM\LabSYSTEM\ControlSet001\Services\bam\State\UserSettings" /s
+reg unload HKLM\LabSYSTEM
+```
+
+```powershell
+RECmd.exe -f C:\Cases\WS-LAB01\SYSTEM --sk "ControlSet001\\Services\\bam\\State\\UserSettings" --csv C:\Cases --csvf bam.csv
+```
+
+```powershell
+Import-Csv C:\Cases\bam.csv | Select-Object KeyPath, ValueName, ValueData | Sort-Object ValueData -Descending | Select-Object -First 30
+```
+
+## Related Event Logs
+
+- Security Event ID 4688 (Process Creation)
+- Sysmon Event ID 1 (ProcessCreate)
+- Prefetch for the same executable to cross-check time and run count
+
+## Timestamps & Caveats
+
+- BAM exists mostly on Windows 10 and 11 client builds. Server builds and older releases may not populate it.
+- Only the last execution time is kept, so it overwrites on each run.
+- Paths use `\Device\HarddiskVolumeN` notation. Map the volume number with MountedDevices before reporting.
+- The key is under SYSTEM, which testers can read but standard users cannot edit without admin.
+
+## Lab Verification
+
+1. On WS-LAB01 as alice, run `C:\Users\Public\labtool.exe`.
+2. Load a copy of the SYSTEM hive and query the bam UserSettings key for alice's SID.
+3. Convert the FILETIME value and confirm it matches the run time.
+
+## False Positives & Evasion
+
+- Windows built-in tools and updaters appear on every logon.
+- BAM entries are normal for any interactive user session.
+- Removing the bam service key or running as SYSTEM without an interactive logon can leave gaps.

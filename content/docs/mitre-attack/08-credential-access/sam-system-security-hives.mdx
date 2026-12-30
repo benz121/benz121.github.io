@@ -1,0 +1,78 @@
+---
+title: "SAM, SYSTEM, and SECURITY Hive Copies"
+description: "Find copied or exported registry hives used to extract local account hashes and LSA secrets."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0006 Credential Access"
+techniqueIds:
+  - T1003.002
+tags:
+  - credential-access
+  - sam
+  - registry
+  - dfir
+updated: "2026-12-30"
+---
+
+Detect when SAM, SYSTEM, or SECURITY hives were copied or saved to a different path, which is how tools get local account hashes and LSA secrets. This is T1003.002 and shows up as files and as `reg save` or Volume Shadow Copy access.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| SAM hive | `C:\Windows\System32\config\SAM` |
+| SYSTEM hive | `C:\Windows\System32\config\SYSTEM` |
+| SECURITY hive | `C:\Windows\System32\config\SECURITY` |
+| RegBack | `C:\Windows\System32\config\RegBack\ (empty by default since Windows 10 1803)` |
+| Common copy paths | `C:\Users\Public\*, C:\Windows\Temp\*, C:\Users\alice\AppData\Local\Temp\*` |
+| VSS copies | `\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy<N>\Windows\System32\config\` |
+
+## What It Records
+
+- Files named SAM, SYSTEM, or SECURITY outside System32\config, with their timestamps and hashes.
+- Security 4688 or Sysmon 1 showing `reg.exe save hklm\sam` or `reg.exe save hklm\system`.
+- VSS access through vssadmin or a shadow copy mount.
+- Hive file sizes: the real SAM is small and changes only on account changes, which helps match copies.
+
+## How to Query
+
+```powershell
+Get-ChildItem C:\Users, C:\Windows\Temp, C:\ProgramData -Recurse -File -ErrorAction SilentlyContinue |
+  Where-Object { $_.Name -in @('SAM','SYSTEM','SECURITY','sam','system','security') } |
+  Select-Object FullName, Length, CreationTime, LastWriteTime
+```
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4688} -MaxEvents 5000 -ErrorAction SilentlyContinue |
+  Where-Object { $_.Message -match 'reg\.exe.*save' } | Select-Object TimeCreated, Message
+```
+
+```cmd
+vssadmin list shadows
+```
+
+## Related Event Logs
+
+- Security Event ID 4688 (Process Creation) for reg.exe save or ntdsutil
+- Sysmon Event ID 1 (ProcessCreate) with command line
+- Sysmon Event ID 11 (FileCreate) for the saved hive files
+- Security Event ID 4656 (Object Access) on hive files if SACL auditing is set
+
+## Timestamps & Caveats
+
+- Hives under System32\config are locked by Windows, so most tools copy them through VSS or the registry API.
+- Some backup software legitimately copies hives, so pair the copy path with the process that created it.
+- On modern Windows, the real hashes live in SAM combined with the boot key from SYSTEM. Copies of just SAM are not enough by themselves.
+
+## Lab Verification
+
+1. On WS-LAB01 as admin, run `reg save hklm\sam C:\Users\Public\lab\sam.copy` and `reg save hklm\system C:\Users\Public\lab\system.copy`.
+2. Run the file listing query and confirm both files appear with recent CreationTime.
+3. Check 4688 or Sysmon 1 for the reg.exe command line.
+
+## False Positives & Evasion
+
+- Backup agents and imaging tools copy hives on a schedule.
+- Admin scripts sometimes save hives before a patch or a backup test.
+- Attackers use Volume Shadow Copy and delete the copy folders afterward, so check VSS creation and deletion events.

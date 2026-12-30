@@ -1,0 +1,29 @@
+---
+title: "10 Lateral Movement"
+description: "Windows artifacts for RDP, SMB, and WinRM lateral movement mapped to TA0008."
+os:
+  - windows
+category: mitre-attack
+tags:
+  - mitre-attack
+  - lateral-movement
+  - dfir
+updated: "2026-12-30"
+---
+
+Lateral Movement (TA0008) on a Windows network uses three common channels: RDP, SMB with tools like PsExec or copy-and-execute, and WinRM. Each leaves a different set of artifacts on the source and destination.
+Pull the artifacts from both ends of the move. The source shows the connection, the destination shows the service, logon, and file write.
+
+## Artifact Pages
+
+| Page | What it covers |
+| --- | --- |
+| [rdp-bitmap-cache-mru](rdp-bitmap-cache-mru) | Terminal Services client MRU, bitmap caches, and RDP logs for T1021.001. |
+| [psexec-smb-artifacts](psexec-smb-artifacts) | PSEXESVC service, ADMIN$ file drops, and SMB logon events for T1021.002. |
+| [winrm-artifacts](winrm-artifacts) | WinRM service events, PowerShell remoting logs, and remote shell history for T1021.006. |
+
+## Triage Order
+
+1. Read the RDP Terminal Server Client MRU and bitmap cache on the source host.
+2. Look for PSEXESVC service install, C:\Windows\PSEXESVC.exe, and admin share writes on the destination.
+3. Check Microsoft-Windows-WinRM/Operational and PowerShell remoting logs for the session account and commands.

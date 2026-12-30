@@ -1,0 +1,75 @@
+---
+title: "DLL Hijacking Artifacts"
+description: "Find writable DLL search folders, side-loaded DLLs, and missing-DLL probes."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0004 Privilege Escalation"
+techniqueIds:
+  - T1574.001
+tags:
+  - privilege-escalation
+  - dll-hijacking
+  - filesystem
+  - dfir
+updated: "2026-12-30"
+---
+
+Identify DLL search order hijacking by checking where an elevated or privileged process loads DLLs from and whether a writable folder contains a DLL with the same name as a missing one. This maps to T1574.001.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Application folder | `C:\Program Files\<App>\ (writable if ACL is weak)` |
+| System32 | `C:\Windows\System32\ (should not be writable by standard users)` |
+| User temp | `C:\Users\alice\AppData\Local\Temp\` |
+| Safe DLL search | `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\KnownDLLs` |
+| App Paths | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths` |
+
+## What It Records
+
+- DLL loaded from a path outside the application folder or System32.
+- Unsigned DLL in a signed application's folder.
+- A folder in the search path with weak ACLs, such as Users or Authenticated Users with write access.
+- Process creation followed by a DLL load in the same folder right before it.
+
+## How to Query
+
+```powershell
+Get-WinEvent -LogName "Microsoft-Windows-Sysmon/Operational" -FilterXPath "*[System[EventID=7]]" |
+  Where-Object { $_.Message -match "Users\\|ProgramData\\|Temp\\" } |
+  Select-Object -First 30 TimeCreated, Message
+```
+
+```powershell
+icacls "C:\Program Files\<App>" /T | Select-String "Users|Everyone|Authenticated"
+```
+
+```powershell
+sigcheck.exe -e -h C:\Cases\WS-LAB01\Images\WS-LAB01.E01
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 7 (ImageLoad) and Event ID 8 (CreateRemoteThread)
+- Security Event ID 4688 (Process Creation) for the host binary
+- Microsoft-Windows-SideBySide/Operational Event ID 59 and 60 for side-by-side failures
+
+## Timestamps & Caveats
+
+- Sysmon Event 7 can be noisy; filter by user-writable paths and unsigned DLLs.
+- KnownDLLs in System32 take precedence, so hijacks must target a DLL that is not a KnownDLL.
+- Writable folders under Program Files are common in older installers, so pair ACL findings with a DLL that actually loads from there.
+
+## Lab Verification
+
+1. On WS-LAB01, create a writable folder under `C:\Program Files\LabApp` and place a test DLL named the same as one the app expects but does not find.
+2. Launch the app and check Sysmon Event 7 for the DLL load from that folder.
+3. Check `icacls` output for the folder ACL to confirm why the load succeeded.
+
+## False Positives & Evasion
+
+- Legitimate applications store their own DLLs in their install folder.
+- Add-ins and browser extensions load DLLs from user profile paths by design.
+- Attackers use phantom DLL hijacking by naming a DLL after a missing one, or DLL side-loading with a validly signed host.

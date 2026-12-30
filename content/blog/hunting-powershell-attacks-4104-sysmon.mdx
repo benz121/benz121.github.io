@@ -1,0 +1,146 @@
+---
+title: "Hunting PowerShell Attacks with 4104 and Sysmon"
+description: "Correlate PowerShell Operational 4103/4104 with Sysmon 1, 3, and 7 to catch encoded commands, reassemble script blocks, and find AMSI or downgrade bypasses."
+date: "2026-12-21"
+category: Event Logs
+os:
+  - windows
+tags:
+  - powershell
+  - sysmon
+  - event-logs
+  - detection
+readingTime: "8 min"
+author: Uday
+featured: false
+---
+
+PowerShell leaves more evidence than most attackers expect. This guide shows how to tie PowerShell Operational 4103/4104 to Sysmon process, network, and image load events on `WS-LAB01`, then reassemble split script blocks and spot bypass attempts. The end goal is a repeatable hunt you can run against any exported EVTX set.
+
+## Lab timeline
+
+| Time (UTC) | Host | Source | Event | Note |
+| --- | --- | --- | --- | --- |
+| 2026-12-19 03:41:02 | WS-LAB01 | Sysmon | 1 | `powershell.exe -enc <base64>` spawned by `explorer.exe` |
+| 2026-12-19 03:41:03 | WS-LAB01 | PowerShell/Operational | 400 | Engine state changed to Available |
+| 2026-12-19 03:41:04 | WS-LAB01 | PowerShell/Operational | 4104 | Script block, MessageNumber 1 of 3 |
+| 2026-12-19 03:41:05 | WS-LAB01 | PowerShell/Operational | 4103 | Module logging, `Invoke-Expression` |
+| 2026-12-19 03:41:09 | WS-LAB01 | Sysmon | 7 | Unsigned DLL loaded into `powershell.exe` |
+| 2026-12-19 03:41:15 | WS-LAB01 | Sysmon | 3 | Outbound TCP 443 to 203.0.113.44 |
+| 2026-12-19 03:41:44 | WS-LAB01 | PowerShell/Operational | 4104 | Script blocks 2 and 3 of 3 |
+
+## 1. Confirm script block logging is on
+
+4104 only appears when Script Block Logging is enabled. Check the policy values under both registry paths:
+
+```powershell
+Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' -ErrorAction SilentlyContinue
+Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ModuleLogging' -ErrorAction SilentlyContinue
+```
+
+`EnableScriptBlockLogging` should be `1`. Module logging adds 4103 events with the pipeline that ran and its arguments. If neither key exists, treat the host as blind and pull process creation from Sysmon or Security 4688 instead.
+
+## 2. Pull 4103 and 4104
+
+```powershell
+Get-WinEvent -FilterHashtable @{
+  LogName = 'Microsoft-Windows-PowerShell/Operational'
+  Id = 4103,4104
+  StartTime = (Get-Date).AddDays(-3)
+} | Where-Object Id -eq 4104 | ForEach-Object {
+  $x = [xml]$_.ToXml()
+  $d = @{}
+  foreach ($n in $x.Event.EventData.Data) { $d[$n.Name] = $n.'#text' }
+  [pscustomobject]@{
+    Time   = $_.TimeCreated
+    Id     = $d['ScriptBlockId']
+    Part   = "$($d['MessageNumber'])/$($d['MessageTotal'])"
+    Script = $d['ScriptBlockText']
+  }
+} | Format-List
+```
+
+Note the fields that matter: `ScriptBlockId` groups parts, `MessageNumber` and `MessageTotal` tell you how many chunks exist, and `Path` is empty for commands typed or decoded in memory. An empty `Path` with a large script block is worth a look.
+
+## 3. Reassemble multi-part script blocks
+
+Large script blocks split across several 4104 events with the same `ScriptBlockId`. Join them in `MessageNumber` order before you read them.
+
+```powershell
+$events = Get-WinEvent -FilterHashtable @{
+  LogName = 'Microsoft-Windows-PowerShell/Operational'; Id = 4104
+}
+$blocks = foreach ($e in $events) {
+  $x = [xml]$e.ToXml()
+  $d = @{}
+  foreach ($n in $x.Event.EventData.Data) { $d[$n.Name] = $n.'#text' }
+  [pscustomobject]@{
+    Time = $e.TimeCreated
+    Id   = $d['ScriptBlockId']
+    N    = [int]$d['MessageNumber']
+    T    = [int]$d['MessageTotal']
+    Text = $d['ScriptBlockText']
+  }
+}
+$blocks | Group-Object Id | ForEach-Object {
+  [pscustomobject]@{
+    Id    = $_.Name
+    Parts = $_.Count
+    Order = ($_.Group | Sort-Object N | Select-Object -ExpandProperty N) -join ','
+    Script = ($_.Group | Sort-Object N | Select-Object -ExpandProperty Text) -join ''
+  }
+} | Where-Object Script -match 'FromBase64String|Invoke-Expression|DownloadString|IEX' | Format-List
+```
+
+If a group has fewer events than `MessageTotal` claims, part of the block was not logged or the log rolled before it could flush. Do not read the remaining fragment as the full command.
+
+## 4. Decode encoded commands
+
+Sysmon 1 and Security 4688 store the raw `-enc` argument. Decode it in a sandbox, never on a production host.
+
+```powershell
+$cmd = 'powershell.exe -nop -w hidden -enc SQBFAFgA'
+if ($cmd -match '-e(?:nc|ncodedcommand)?\s+([A-Za-z0-9+/=]+)') {
+  [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($matches[1]))
+}
+```
+
+Decoded text often starts with `IEX (` or `Invoke-Expression`. Cross-check the decoded content against 4104 events near the same timestamp: the logged script block usually reflects what PowerShell actually parsed.
+
+## 5. Pivot to Sysmon
+
+Sysmon fills the gaps that PowerShell logging cannot.
+
+- **Event 1**: process creation with full command line, parent image, hashes, and user. Filter `Image` ending in `powershell.exe` or `pwsh.exe`.
+- **Event 3**: network connect from the PowerShell process. Map `DestinationIp` and `DestinationPort` to the C2 window.
+- **Event 7**: image load. Loads into `powershell.exe` such as unsigned DLLs, `amsi.dll` from a non-system path, or odd `clr.dll` paths.
+
+```powershell
+Get-WinEvent -FilterHashtable @{ LogName='Microsoft-Windows-Sysmon/Operational'; Id=1,3,7 } |
+Where-Object { $_.Message -match 'powershell|pwsh|amsi|clr\.dll' } |
+Select-Object TimeCreated, Id, @{n='First';e={($_.Message -split "`n")[0]}} | Format-Table -AutoSize
+```
+
+## 6. Spot AMSI and downgrade bypasses
+
+- **PowerShell v2 downgrade**: `powershell.exe -version 2` bypasses script block logging and AMSI. Look for `-v 2`, `-Version 2`, and `EngineVersion` values in event 400. The `Windows PowerShell` classic log records engine starts.
+- **AMSI patch in memory**: Event 7 loads of `amsi.dll` from `C:\Users\Public\` or a temp folder, or a `VirtualAlloc` and `WriteProcessMemory` pair in Sysmon 8 or 10 from the PowerShell process.
+- **Constrained Language Mode bypass**: 4104 shows `$ExecutionContext.SessionState.LanguageMode` or reflection calls into `System.Management.Automation`. Flag those tokens in script block text.
+- **In-memory only**: `-nop -noni -w hidden -c` with no on-disk `.ps1` file. The 4104 block is the only copy of the script.
+
+## False positives
+
+- Admin tooling (SCCM, Intune, RMM agents) runs signed scripts and produces heavy 4104 volume. Filter on `Path` pointing to `C:\Windows\CCM\` or the agent's install folder.
+- Splunk, Defender, and backup agents call encoded commands during install. Check the parent process and signature.
+- Some line-of-business scripts write scripts to temp before running them. Confirm the hash against the software vendor.
+
+## Verification checklist
+
+- [ ] Script Block Logging and Module Logging keys are confirmed on the host.
+- [ ] 4104 events grouped by `ScriptBlockId`, with all `MessageNumber` parts present.
+- [ ] Every encoded argument from Sysmon 1 or 4688 is decoded and matched to a 4104 timestamp.
+- [ ] Sysmon 3 destination IPs are checked against known C2 infrastructure.
+- [ ] Sysmon 7 shows no non-system `amsi.dll` or unsigned DLL loaded into PowerShell.
+- [ ] Downgrade flags (`-v 2`) are ruled out or confirmed in event 400 and the classic log.
+
+To reproduce the detection in a lab on `WS-LAB01`, run a harmless encoded command such as the base64 of `Write-Output 'test'`, then confirm the 4104 block, the decoded string, and the Sysmon 1 command line all line up on the timeline.

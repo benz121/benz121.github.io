@@ -1,0 +1,143 @@
+---
+title: Sysmon Event Log
+description: Detect and correlate process creation, network, registry, and image load telemetry with Sysmon event IDs.
+os:
+  - windows
+category: event-logs
+channel: Microsoft-Windows-Sysmon/Operational
+tags:
+  - event-logs
+  - sysmon
+  - windows
+  - dfir
+updated: "2026-12-30"
+---
+
+Use the Sysmon log when you need process lineage, command lines, network endpoints, and image or registry access that the Security log does not give you without heavy policy changes. Install Sysmon, load a config, and the `Microsoft-Windows-Sysmon/Operational` channel starts recording.
+
+This channel is off by default. If it is missing on a host you expect to have it, that is a finding by itself.
+
+## File Location & Enablement
+
+| Item | Value |
+| --- | --- |
+| Channel | `Microsoft-Windows-Sysmon/Operational` |
+| File | `C:\Windows\System32\winevt\Logs\Microsoft-Windows-Sysmon%4Operational.evtx` |
+| Installer | Sysmon from Microsoft Sysinternals, `C:\Sysmon\Sysmon64.exe` |
+| Driver | Running as `SysmonDrv` and `Sysmon` services |
+
+```powershell
+# Install with a baseline config (SwiftOnSecurity style) and a hash rule
+C:\Sysmon\Sysmon64.exe -accepteula -i C:\Sysmon\config.xml
+C:\Sysmon\Sysmon64.exe -c C:\Sysmon\config.xml
+
+# Confirm the channel is alive
+Get-WinEvent -ListLog 'Microsoft-Windows-Sysmon/Operational' |
+  Select-Object LogName, IsEnabled, RecordCount
+
+# Show the running config (event 16 and 4 details)
+C:\Sysmon\Sysmon64.exe -c
+```
+
+## When to Use It
+
+- Chase the full process tree for a logon, from parent to child to network.
+- Confirm a scheduled task or WMI subscription actually ran code.
+- Identify the local file and share path behind a 4698 task or a 5861 WMI consumer.
+- Correlate with Security 4688: Sysmon 1 usually gives the rule that 4688 lacks.
+
+## Key Event IDs
+
+| Event ID | Meaning | Forensic value |
+| --- | --- | --- |
+| 1 | Process created | Full command line, parent PID, hashes, user; the process-tree backbone |
+| 2 | File creation time changed | Timestomping, legit tools rewriting files |
+| 3 | Network connection | Source and destination IP and port; requires config enabling it |
+| 5 | Process terminated | Closes process coexistence windows |
+| 6 | Driver loaded | Kernel driver install, persistence and evasion vector |
+| 7 | Image loaded | DLL loads, catches injected or reflective modules (noisy) |
+| 8 | CreateRemoteThread | Cross-process thread creation, injection signal |
+| 10 | Process accessed | Points to LSASS, token theft, credential access |
+| 11 | File created | Payload landing on disk, requires config file filtering |
+| 12 / 13 / 14 | Registry key / value / key rename | Persistence via Run keys, services, image paths |
+| 15 | Alternate data stream created | ADS hiding, pairing with Event 11 |
+| 22 | DNS query | Query name lookups, initial access and C2 resolution |
+| 25 | Process tampering | Image/command line edits, process hollowing clue |
+| 26 | File delete blocked | Tamper protection and secure delete changes |
+
+## Example Forensic Queries
+
+```powershell
+# Helper: turn EventData into a hashtable keyed by field name
+function Get-SysmonData([System.Diagnostics.Eventing.Reader.EventRecord]$evt) {
+  $h = @{}
+  foreach ($d in ([xml]$evt.ToXml()).Event.EventData.Data) { $h[$d.Name] = $d.'#text' }
+  $h
+}
+
+# Process creation for one user, newest first
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysmon/Operational'; Id=1; StartTime=(Get-Date).AddHours(-24)} |
+  ForEach-Object { $d = Get-SysmonData $_; if ($d.User -match 'alice|svc_backup') {
+    [pscustomobject]@{ Time=$_.TimeCreated; Image=$d.Image; Cmd=$d.CommandLine
+      Parent=$d.ParentImage; User=$d.User; Hash=$d.Hashes } } }
+```
+
+```powershell
+# Network connections to a suspicious destination or internal port
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysmon/Operational'; Id=3; StartTime=(Get-Date).AddDays(-2)} |
+  ForEach-Object { $d = Get-SysmonData $_; if ($d.DestinationIp -in @('198.51.100.10','10.0.0.25') -or $d.DestinationPort -eq '445') {
+    [pscustomobject]@{ Time=$_.TimeCreated; Image=$d.Image; User=$d.User
+      Dst=$d.DestinationIp; Port=$d.DestinationPort; Host=$d.DestinationHostname } } }
+```
+
+```powershell
+# LSASS access by a process you did not expect (credential dumping)
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysmon/Operational'; Id=10; StartTime=(Get-Date).AddDays(-7)} |
+  ForEach-Object { $d = Get-SysmonData $_; if ($d.TargetImage -match 'lsass\.exe') {
+    [pscustomobject]@{ Time=$_.TimeCreated; SourceImage=$d.SourceImage
+      Target=$d.TargetImage; GrantedAccess=$d.GrantedAccess } } }
+```
+
+```powershell
+# DNS lookups in a window
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysmon/Operational'; Id=22; StartTime=(Get-Date).AddHours(-6)} |
+  ForEach-Object { $d = Get-SysmonData $_; [pscustomobject]@{ Time=$_.TimeCreated; Query=$d.QueryName; Image=$d.Image } }
+```
+
+```powershell
+# Export the channel and parse it offline
+wevtutil epl 'Microsoft-Windows-Sysmon/Operational' C:\Evidence\evtx\sysmon.evtx
+EvtxECmd.exe -f C:\Evidence\evtx\sysmon.evtx --csv C:\Evidence\out --csvf sysmon.csv
+```
+
+## Lab Check
+
+1. Install Sysmon with a config that enables Events 1, 3, 11, 22 on `WS-LAB01`.
+2. Generate activity:
+
+```powershell
+powershell.exe -NoProfile -Command "Start-Process notepad.exe"
+Resolve-DnsName malicious.example.org
+```
+
+3. Confirm Sysmon 1 for `notepad.exe` and 22 for `malicious.example.org`:
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysmon/Operational'; Id=1,22} |
+  Select-Object TimeCreated, Id, Message -First 10
+```
+
+4. Compare the same process tree in Security 4688 to see what Sysmon adds (command line, parent, hashes).
+
+## False Positives & Evasion Notes
+
+- Sysmon 3 is noisy on any host with a browser or update client; restrict the config to interesting ports and IPs.
+- Sysmon 7 and 26 produce high volume on Windows 10/11 with many DLL loads. Keep them off unless you need image loads for a specific hunt.
+- Printer and fax drivers load DLLs repeatedly; expect repeated Event 7 from `spoolsv.exe`.
+- Evasion: an attacker with admin rights can stop the Sysmon driver, clear the channel, or uninstall Sysmon and leave no 16 event if the driver is killed first.
+- Evasion: many C2 beacons use HTTPS on 443, which looks like browser traffic. Correlate Sysmon 3 with Sysmon 1 and 22 rather than trusting the port.
+- Evasion: Sysmon does not log network connections or files by default. A config that ships with the executable defines what you see, so note the `-c` output during triage.
+
+## Pairs With
+
+Cross-check Sysmon 1 parents against Security 4688 for the same host, Task Scheduler 129 for task action PIDs, PowerShell 4104 for script blocks, and WMI 5861 consumers that spawn processes.

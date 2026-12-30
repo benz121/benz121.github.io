@@ -1,0 +1,74 @@
+---
+title: "SRUM (System Resource Usage Monitor)"
+description: "Parse SRUM to get per-process network, CPU, and application usage history for up to 30 days."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0002 Execution"
+techniqueIds:
+  - T1059
+tags:
+  - execution
+  - srum
+  - network
+  - dfir
+updated: "2026-12-30"
+---
+
+Use SRUM to show that a process ran, when it ran, how much network data it moved, and under which SID and application. It is one of the few local databases with process network byte counts.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| SRUM database | `C:\Windows\System32\sru\SRUDB.dat` |
+| ESE log files | `C:\Windows\System32\sru\*.jfm` |
+| Software key | `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SRUM\Extensions` |
+
+## What It Records
+
+- Application resource usage table: app ID, user SID, timestamp, foreground and background cycles, bytes read and written, and app name.
+- Network data table: interface, destination, bytes sent and received per app.
+- Energy usage table: app and user activity over time.
+- Application path and LUID linked through the SRUM extensions registry keys.
+
+## How to Query
+
+```powershell
+SrumECmd.exe -d C:\Cases\WS-LAB01\SRU --r C:\Cases\WS-LAB01\SOFTWARE --csv C:\Cases --csvf srum.csv
+```
+
+```powershell
+SrumECmd.exe -d C:\Cases\WS-LAB01\SRU --csv C:\Cases --csvf srum.csv
+```
+
+```powershell
+Import-Csv C:\Cases\srum_AppResourceUseInfo.csv |
+  Sort-Object Timestamp -Descending |
+  Select-Object -First 25 Timestamp, AppId, UserSid, BytesRead, BytesWritten
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 3 (NetworkConnect) for connection detail
+- Security Event ID 4688 (Process Creation)
+- Microsoft-Windows-NetworkProfile/Operational for interface changes
+
+## Timestamps & Caveats
+
+- SRUM keeps roughly 30 days of data and rolls over, so capture SRUDB.dat and the jfm logs together.
+- The ESE database is locked while Windows runs and on live systems is best copied with a VSS snapshot or via the live parser.
+- Timestamps are UTC and stored in the ESE schema, which changes between Windows versions. Use the current SrumECmd.
+- Bytes counts include retransmits and are not proof of exfiltration; they are a lead.
+
+## Lab Verification
+
+1. On WS-LAB01, run `C:\Users\Public\labtool.exe` and have it make an outbound HTTP request to `192.0.2.10`.
+2. Copy the SRU folder from a VSS snapshot and run SrumECmd with the SOFTWARE hive.
+3. Confirm the app appears in the application resource table and the network table around the test time.
+
+## False Positives & Evasion
+
+- Browsers, Teams, and Windows Update produce almost all normal SRUM network rows.
+- System processes and antivirus appear with steady background usage.
+- Attackers using in-memory PowerShell or C2 over an existing browser process blend into those rows, and clearing the SRU folder removes history.

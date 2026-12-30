@@ -1,0 +1,29 @@
+---
+title: "14 Impact"
+description: "Windows artifacts for shadow copy deletion and ransomware encryption mapped to TA0040."
+os:
+  - windows
+category: mitre-attack
+tags:
+  - mitre-attack
+  - impact
+  - ransomware
+  - dfir
+updated: "2026-12-30"
+---
+
+Impact (TA0040) on Windows is dominated by ransomware. The two pages here cover the recovery sabotage step (shadow copy deletion) and the encryption and note artifacts (T1486).
+Capture these artifacts from a forensic image or a backup copy. Ransomware often deletes the volume shadow copies and the native tools you would use to inspect them.
+
+## Artifact Pages
+
+| Page | What it covers |
+| --- | --- |
+| [shadow-copy-deletion-vss](shadow-copy-deletion-vss) | VSS deletion commands, event IDs, and service state for T1490. |
+| [ransomware-note-encryption-artifacts](ransomware-note-encryption-artifacts) | Ransom notes, encrypted file extensions, and encryption timing for T1486. |
+
+## Triage Order
+
+1. Look for vssadmin, wbadmin, or bcdedit command lines in 4688 and Sysmon 1, and VSS service change events.
+2. Search for ransom notes by name and by text, and list file extensions created in bulk.
+3. Check file creation and modification timestamps for a short encryption window.

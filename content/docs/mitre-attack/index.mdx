@@ -1,0 +1,53 @@
+---
+title: "MITRE ATT&CK Windows Artifacts"
+description: "Windows forensic artifact guides mapped to all 14 MITRE ATT&CK Enterprise tactics."
+os:
+  - windows
+category: mitre-attack
+tags:
+  - dfir
+  - windows
+  - mitre-attack
+updated: "2026-12-30"
+---
+
+Use this section to map a Windows host artifact to the tactic and technique it supports. Each page lists the exact path or registry key, the fields worth reading, a copy-paste query, related Event Logs, and a lab check you can run on WS-LAB01.
+
+MITRE ATT&CK Enterprise v14 and later define 14 tactics. Reconnaissance (TA0043) and Resource Development (TA0042) were added in 2020, so older checklists and tools that mention 12 or 13 tactics only cover the host-side stages from Initial Access onward. All 14 are listed here, and the first two are marked as low-visibility because most of their artifacts sit on attacker infrastructure or in browser and DNS history rather than in a Windows registry hive.
+
+## Tactic Map
+
+| # | Tactic | ID | Main Windows Artifacts |
+| --- | --- | --- | --- |
+| 01 | [Reconnaissance](/docs/mitre-attack/01-reconnaissance) | TA0043 | DNS cache, browser history, user enumeration traces |
+| 02 | [Resource Development](/docs/mitre-attack/02-resource-development) | TA0042 | Staging folders, build tool output, downloaded toolkits |
+| 03 | [Initial Access](/docs/mitre-attack/03-initial-access) | TA0001 | LNK files, Zone.Identifier ADS, browser downloads |
+| 04 | [Execution](/docs/mitre-attack/04-execution) | TA0002 | Prefetch, Amcache, ShimCache, UserAssist, BAM, SRUM |
+| 05 | [Persistence](/docs/mitre-attack/05-persistence) | TA0003 | Run keys, scheduled tasks, Startup folders, services, WMI, IFEO |
+| 06 | [Privilege Escalation](/docs/mitre-attack/06-privilege-escalation) | TA0004 | UAC bypass traces, DLL search order hijack folders |
+| 07 | [Defense Evasion](/docs/mitre-attack/07-defense-evasion) | TA0005 | Event 1102, timestomping vs USN/MFT, PowerShell history |
+| 08 | [Credential Access](/docs/mitre-attack/08-credential-access) | TA0006 | SAM/SYSTEM/SECURITY hive copies, LSASS dump files, Credential Manager vaults |
+| 09 | [Discovery](/docs/mitre-attack/09-discovery) | TA0007 | Shellbags, RecentDocs, jump lists, LNK targets |
+| 10 | [Lateral Movement](/docs/mitre-attack/10-lateral-movement) | TA0008 | RDP bitmap cache and MRU, SMB/PSEXEC service traces, WinRM |
+| 11 | [Collection](/docs/mitre-attack/11-collection) | TA0009 | Clipboard data, screenshot staging, archive files |
+| 12 | [Command and Control](/docs/mitre-attack/12-command-and-control) | TA0011 | DNS client cache, WinINET proxy settings, connection logs |
+| 13 | [Exfiltration](/docs/mitre-attack/13-exfiltration) | TA0010 | USB device entries and setupapi logs, cloud sync client folders |
+| 14 | [Impact](/docs/mitre-attack/14-impact) | TA0040 | VSS shadow copy deletion traces, ransom notes, encrypted file extensions |
+
+## How to Use These Pages
+
+1. Confirm the host timezone and pull the artifact from a forensic image or VSS copy before booting the machine.
+2. Match the artifact to a tactic above, then open the page and run the query against the exported hive or file.
+3. Correlate the timestamp with Security, Sysmon, TaskScheduler, and PowerShell Operational logs. Artifacts such as Prefetch and Amcache show that code ran, not who ran it.
+4. Record the technique ID in your timeline so the report maps back to ATT&CK.
+
+## Data Sources
+
+- KAPE targets and Eric Zimmerman tools (PECmd, AmcacheParser, AppCompatCacheParser, SrumECmd, RECmd, EvtxECmd).
+- Native commands: `reg query`, `wevtutil`, `Get-WinEvent`, `Get-ChildItem`.
+- Registry hives: `SOFTWARE`, `SYSTEM`, `NTUSER.DAT`, `UsrClass.dat`.
+- File system: `C:\Windows\Prefetch`, `C:\Windows\AppCompat\Programs`, `C:\Users\<user>\AppData`, `C:\$Extend\$UsnJrnl:$J`.
+
+## Scope Note
+
+All examples use lab values only: host `WS-LAB01`, domain `DC01.corp.local`, accounts `alice` and `svc_backup`, and RFC 5737 or RFC 1918 addresses. Replace them with your case values before running anything.

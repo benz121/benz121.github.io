@@ -1,0 +1,74 @@
+---
+title: "Shellbags"
+description: "Parse ShellBag registry keys to see which folders a user opened in Explorer."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0007 Discovery"
+techniqueIds:
+  - T1083
+tags:
+  - discovery
+  - shellbags
+  - registry
+  - dfir
+updated: "2026-12-30"
+---
+
+Use Shellbags to list folders that were opened in Explorer, including paths on network shares and USB drives that no longer exist on the host. This supports file and directory discovery under T1083.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Shell key | `HKCU\Software\Microsoft\Windows\Shell\BagMRU` |
+| Shell key | `HKCU\Software\Microsoft\Windows\ShellNoRoam\BagMRU` |
+| User class hive | `C:\Users\alice\AppData\Local\Microsoft\Windows\UsrClass.dat` |
+| Shell key | `UsrClass.dat\Local Settings\Software\Microsoft\Windows\Shell\BagMRU` |
+
+## What It Records
+
+- MRUList order, which gives a rough order of folder access per node.
+- Folder name, full path, and the bag number that points to view settings.
+- View settings: column widths, icon size, and sort order, which show a folder was browsed.
+- Node timestamps where present in the ShellItem, used as first and last access hints.
+
+## How to Query
+
+```powershell
+SBECmd.exe -d C:\Cases\WS-LAB01\Users\alice\NTUSER.DAT --csv C:\Cases --csvf shellbags-ntuser.csv
+```
+
+```powershell
+SBECmd.exe -d C:\Cases\WS-LAB01\Users\alice\UsrClass.dat --csv C:\Cases --csvf shellbags-usrclass.csv
+```
+
+```powershell
+reg load HKLM\LabNT C:\Cases\WS-LAB01\Users\alice\NTUSER.DAT
+reg query "HKLM\LabNT\Software\Microsoft\Windows\Shell\BagMRU" /s /f "MRUListEx" /v
+reg unload HKLM\LabNT
+```
+
+## Related Event Logs
+
+- No native Event Log record for folder browsing
+- Sysmon Event ID 1 (ProcessCreate) for explorer.exe or tooling around the same time
+- File access auditing Event ID 4663 if enabled on the target folder
+
+## Timestamps & Caveats
+
+- Shellbags record that a folder existed in the Explorer namespace, not that a file inside it was read.
+- Network share shellbags can persist long after the share is gone, which makes them useful for lateral-movement leads.
+- ShellKey deletion or hive cleanup removes the records. The absence of a path is not evidence it was never visited.
+
+## Lab Verification
+
+1. On WS-LAB01 as alice, open \\192.0.2.10\share in Explorer and browse one folder.
+2. Run SBECmd on a copy of alice's NTUSER.DAT and UsrClass.dat.
+3. Confirm the UNC path appears as a ShellItem in the CSV output.
+
+## False Positives & Evasion
+
+- Normal user navigation populates the bag MRU constantly.
+- Software installers and Explorer preview handlers add entries for system folders.
+- Attackers rarely use Explorer to browse their own tooling, so on a compromised host the useful items are unusual paths on shares and removable drives.

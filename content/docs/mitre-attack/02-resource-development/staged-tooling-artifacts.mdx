@@ -1,0 +1,82 @@
+---
+title: "Staged Tooling Artifacts"
+description: "Find folders, archives, and binaries staged on a Windows host for later use."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0042 Resource Development"
+techniqueIds:
+  - T1588
+tags:
+  - resource-development
+  - staging
+  - filesystem
+  - dfir
+updated: "2026-12-30"
+---
+
+Locate tooling that was copied to or built on a Windows host before it was used. Use this to answer when a toolkit arrived, where it lived, and whether it ever executed during T1588.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| User temp | `C:\Users\alice\AppData\Local\Temp` |
+| Downloads | `C:\Users\alice\Downloads` |
+| Public folder | `C:\Users\Public` |
+| ProgramData staging | `C:\ProgramData\<folder>` |
+| Prefetch | `C:\Windows\Prefetch\<TOOLNAME>.exe-*.pf` |
+| Amcache | `C:\Windows\AppCompat\Programs\Amcache.hve` |
+| ADS on staged files | `<file>:Zone.Identifier` |
+
+## What It Records
+
+- File creation and modification times, size, hash, and alternate data streams.
+- Archive members: zip or 7z contents such as SharpHound.exe, Rubeus.exe, or mimikatz.exe.
+- Prefetch and Amcache entries that show whether a staged binary ran once.
+- Zone.Identifier values on downloaded tools, including the source URL.
+
+## How to Query
+
+```powershell
+Get-ChildItem C:\Users\Public, C:\Users\alice\Downloads, C:\Users\alice\AppData\Local\Temp -Recurse -Include *.exe,*.dll,*.ps1,*.zip,*.7z -ErrorAction SilentlyContinue |
+  Sort-Object CreationTime -Descending |
+  Select-Object -First 50 FullName, Length, CreationTime, LastWriteTime |
+  Format-Table -AutoSize
+```
+
+```powershell
+Get-ChildItem C:\Users\alice\Downloads -Recurse -File -ErrorAction SilentlyContinue |
+  Get-Item -Stream Zone.Identifier -ErrorAction SilentlyContinue |
+  Select-Object FileName, Stream, Length
+```
+
+```powershell
+PECmd.exe -d C:\Windows\Prefetch --csv C:\Cases\prefetch --csvf prefetch.csv
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 11 (FileCreate) in Microsoft-Windows-Sysmon/Operational
+- Sysmon Event ID 15 (FileCreateStreamHash) for downloaded file ADS
+- Security Event ID 4688 (Process Creation) with command line enabled
+- Microsoft-Windows-PowerShell/Operational Event ID 4104 for staged scripts
+
+## Timestamps & Caveats
+
+- Creation time can be changed with timestomping, so compare against USN journal records and Prefetch.
+- Prefetch only exists when the binary ran. A staged tool that was never executed leaves only file and ADS traces.
+- Prefetch and Amcache are disabled or padded in some hardened builds; absence is not proof of no execution.
+- Staging folders may be deleted, but MFT records and USN entries can still hold the name, size, and parent path.
+
+## Lab Verification
+
+1. On WS-LAB01, copy a test archive to `C:\Users\Public\stage-test` and extract `tool.exe`.
+2. Run the file listing query and confirm the archive and extracted file appear with recent CreationTime.
+3. Run `Get-Item tool.exe -Stream Zone.Identifier` to confirm the download marker is readable when present.
+
+## False Positives & Evasion
+
+- IT deployment folders, software installers in Downloads, and vendor utilities in ProgramData look the same.
+- Test tools left by admins or pen testers are common on lab and engineering hosts.
+- Attackers rename tools, pack them into other formats, and clear the ADS to avoid simple name matching.

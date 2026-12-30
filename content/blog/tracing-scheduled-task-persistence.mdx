@@ -1,0 +1,163 @@
+---
+title: "Tracing a Scheduled Task Backdoor Through Security and TaskScheduler Logs"
+description: "Step-by-step triage workflow linking Security 4698/4702, TaskScheduler 106/140/200/201, XML task files, and the registry TaskCache during a lab intrusion."
+date: "2026-12-30"
+category: Forensics
+os:
+  - windows
+tags:
+  - dfir
+  - persistence
+  - event-logs
+  - scheduled-tasks
+readingTime: "7 min"
+author: Uday
+featured: true
+---
+
+This walkthrough shows how to confirm and scope a scheduled task backdoor on a Windows host. You will link Security log 4698/4702, TaskScheduler Operational 106/140/200/201, the raw XML under `C:\Windows\System32\Tasks`, and the registry `TaskCache` keys. The lab timeline runs on `WS-LAB01` with a task named `WindowsUpdateCheck` and a user context of `svc_backup`.
+
+## Lab timeline
+
+| Time (UTC) | Host | Source | Event | Note |
+| --- | --- | --- | --- | --- |
+| 2026-12-28 02:14:06 | WS-LAB01 | Security | 4698 | New task created |
+| 2026-12-28 02:14:07 | WS-LAB01 | TaskScheduler | 106 | Task registered, `UserContext: svc_backup` |
+| 2026-12-28 02:14:09 | WS-LAB01 | TaskScheduler | 200 | Action started |
+| 2026-12-28 02:14:12 | WS-LAB01 | Security | 4688 | `powershell.exe -w hidden` spawned by `taskeng.exe` |
+| 2026-12-28 02:14:58 | WS-LAB01 | TaskScheduler | 201 | Action completed, `ResultCode: 0` |
+| 2026-12-28 02:15:03 | WS-LAB01 | TaskScheduler | 140 | Task updated (trigger changed) |
+| 2026-12-28 02:16:40 | WS-LAB01 | Security | 4702 | Task updated from a second session |
+
+## 1. Start with Security 4698 and 4702
+
+4698 means a scheduled task was registered, and 4702 means an existing task definition was updated. Both carry the task name, author, and an embedded XML body. The XML shows the command, arguments, trigger frequency, and the account that the task runs as.
+
+```powershell
+$events = Get-WinEvent -FilterHashtable @{
+  LogName = 'Security'; Id = 4698,4702
+  StartTime = (Get-Date).AddDays(-7)
+}
+$events | ForEach-Object {
+  $xml = [xml]$_.ToXml()
+  [pscustomobject]@{
+    Time  = $_.TimeCreated
+    Id    = $_.Id
+    User  = $xml.Event.EventData.Data | Where-Object Name -eq 'SubjectUserName' | Select-Object -ExpandProperty '#text'
+    Task  = $xml.Event.EventData.Data | Where-Object Name -eq 'TaskName' | Select-Object -ExpandProperty '#text'
+    Body  = $xml.Event.EventData.Data | Where-Object Name -eq 'TaskContent' | Select-Object -ExpandProperty '#text'
+  }
+} | Format-List
+```
+
+Record ID 4698 can fire more than once for one task if a tool unregisters and re-registers it. Group by `TaskName` and sort by time before you build your timeline.
+
+## 2. Pivot to TaskScheduler Operational
+
+The vendor channel `Microsoft-Windows-TaskScheduler/Operational` records what happened after registration. 106 is task registration, 140 is a task update, 200 is an action start, and 201 is an action complete. The 200 event includes the instance ID and the task path, which lets you match a run to a later 201 result.
+
+```powershell
+Get-WinEvent -FilterHashtable @{
+  LogName = 'Microsoft-Windows-TaskScheduler/Operational'
+  Id = 106,140,200,201
+  StartTime = (Get-Date).AddDays(-7)
+} | Where-Object Message -match 'WindowsUpdateCheck' |
+Select-Object TimeCreated, Id, @{n='Message';e={($_.Message -split "`n")[0]}} | Format-Table -AutoSize
+```
+
+Event 200 without a matching 201 can mean the action hung, crashed, or the service restarted mid-run. Event 106 shows the registering process via the `UserContext` and the logon ID, so you can pull the process from Security 4688 with the same logon ID.
+
+## 3. Read the raw task XML
+
+Task files live under `C:\Windows\System32\Tasks` and mirror the task folder path. `WindowsUpdateCheck` at the root sits at `C:\Windows\System32\Tasks\WindowsUpdateCheck`. These files have no extension.
+
+```powershell
+Get-Content -Raw 'C:\Windows\System32\Tasks\WindowsUpdateCheck'
+```
+
+Keep an eye on these tags:
+
+- `<Command>` and `<Arguments>`: the executable and its flags.
+- `<Triggers>`: once, at logon, or a short repetition interval.
+- `<Principal>`: `UserId`, plus `RunLevel` (`LeastPrivilege` vs `HighestAvailable`).
+- `<Settings>`: `<Hidden>true</Hidden>` and `<StartWhenAvailable>true</StartWhenAvailable>`.
+
+Attackers often set `Hidden` to `true` and run as `SYSTEM`. A task pointing at `powershell.exe` or `wscript.exe` in a user-writable folder such as `C:\Users\Public\` or `C:\ProgramData\` merits a closer look.
+
+## 4. Verify in the registry TaskCache
+
+The TaskCache keys store the task GUID and the registry tree that maps back to the file. Compare the GUID from Security 4698 (`TaskContent` contains it) with the keys below.
+
+```powershell
+Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree' -Recurse |
+  ForEach-Object {
+    $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+    if ($p.PSChildName -or $p.Id) {
+      [pscustomobject]@{ Path = $_.Name; Id = $p.Id; Index = $p.Index }
+    }
+  } | Format-Table -AutoSize
+```
+
+Then read the actions key with the same GUID:
+
+```powershell
+$guid = '{B7C4A1E2-3F5D-4A6B-9C8D-1E2F3A4B5C6D}'
+Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Actions\$guid"
+Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Plain\$guid"
+```
+
+`Actions` holds a binary blob containing the command. `Plain` holds trigger and run settings. A task entry in `Tree` with no matching `Actions` key is a common leftover from a failed delete, and it can also be a deliberate cleanup step. Compare the `Tree` list against the files in `C:\Windows\System32\Tasks` to spot orphans.
+
+## 5. Pull the execution chain from Security 4688
+
+4688 gives you the parent process and the command line if auditing is on. Filter on `taskeng.exe` or `svchost.exe` (the Task Scheduler service host) as the parent.
+
+```powershell
+Get-WinEvent -FilterHashtable @{ LogName='Security'; Id=4688; StartTime=(Get-Date).AddDays(-2) } |
+Where-Object { $_.Message -match 'powershell|wscript|cscript|mshta|rundll32' } |
+Select-Object TimeCreated, @{n='Proc';e={($_.Properties[5].Value)}}, @{n='Cmd';e={($_.Properties[8].Value)}} |
+Format-List
+```
+
+If 4688 command-line auditing is off, fall back to Sysmon Event ID 1 and match on `ParentImage`. Process creation events also carry the logon ID, which ties back to the TaskScheduler 106 `UserContext`.
+
+## 6. Build the timeline and export
+
+Export the relevant logs to EVTX so you can parse them offline with EvtxECmd and `jq`.
+
+```powershell
+wevtutil epl Security C:\Cases\tasks\WS-LAB01-Security.evtx
+wevtutil epl Microsoft-Windows-TaskScheduler/Operational C:\Cases\tasks\WS-LAB01-TaskScheduler.evtx
+```
+
+With EvtxECmd CSV output, filter by the task name:
+
+```bash
+jq -r 'select(.TaskName? // "" | test("WindowsUpdateCheck")) | [.TimeCreated, .EventId, .TaskName] | @tsv' WS-LAB01-TaskScheduler.csv
+```
+
+Sort both sources by time into one table. The 4698 registration should precede the 106 event, then the 200/201 pair, then any 140/4702 updates. A gap between 106 and 200 of minutes or hours is normal if the trigger is a daily schedule.
+
+## False positives
+
+- Windows and vendor installers register tasks under `\Microsoft\Windows\` with predictable names. Filter that prefix out first, then review anything outside it.
+- Management tools (SCCM, Intune, RMM agents) update task definitions regularly and produce 4702 events. Confirm the process by its signer and path.
+- Corporate scripts scheduled as `SYSTEM` are common. The command path and arguments decide if the task is a problem.
+
+## Evasion notes
+
+- Attackers delete the task right after it runs, so 4698 exists but the XML file is gone. Security 4698 with `TaskContent` remains your copy of the definition.
+- A cleared TaskScheduler operational log leaves only Security events. Check for Security 1102 and System 104 in the same window.
+- Tasks launched from memory or via a WMI event subscription leave no TaskScheduler events. Cross-check `__EventFilter` and `CommandLineEventConsumer` in `root\subscription`.
+- Disabling the operational channel or setting the task to hidden removes it from the Task Scheduler GUI while the service still runs it.
+
+## Verification checklist
+
+- [ ] 4698 or 4702 exists for the task name, with embedded XML.
+- [ ] Channel 106 shows the same task and `UserContext`.
+- [ ] 200 and 201 bracket the action run time, and 4688 or Sysmon 1 shows the child process.
+- [ ] The XML file path under `C:\Windows\System32\Tasks` matches the task name.
+- [ ] TaskCache `Tree`, `Actions`, and `Plain` keys agree with the GUID from 4698.
+- [ ] The timeline has no missing logs, and 1102/104 are checked for the same window.
+
+Test the whole flow in a lab by creating a harmless task as `alice`, then deleting `C:\Windows\System32\Tasks\WindowsUpdateCheck` and re-running the registry checks. Confirm you can still reconstruct the command from Security 4698 alone.

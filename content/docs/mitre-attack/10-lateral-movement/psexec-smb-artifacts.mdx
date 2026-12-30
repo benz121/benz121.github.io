@@ -1,0 +1,77 @@
+---
+title: "PsExec and SMB Lateral Movement Artifacts"
+description: "Spot PsExec and SMB remote execution through service installs, admin share drops, and logon events."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0008 Lateral Movement"
+techniqueIds:
+  - T1021.002
+tags:
+  - lateral-movement
+  - smb
+  - psexec
+  - dfir
+updated: "2026-12-30"
+---
+
+Find evidence that an attacker copied a binary to an admin share and started it as a service. This covers PsExec, Impacket's smbexec, and similar tools under T1021.002.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Service binary | `C:\Windows\PSEXESVC.exe` |
+| Staging copy | `C:\Windows\<tool>.exe` |
+| Admin share | `\\<host>\ADMIN$ and \\<host>\C$` |
+| Service key | `HKLM\SYSTEM\CurrentControlSet\Services\PSEXESVC` |
+| Service events | `System.evtx and Security.evtx` |
+
+## What It Records
+
+- System Event 7045: service name, image path, service type, and start account.
+- Security Event 4624 Logon Type 3 from the source IP, often with the machine account or an admin user.
+- Security Event 5140 and 5145 if File Share auditing is enabled, showing ADMIN$ writes and the file name.
+- Service binary file creation time and Sysmon Event 11 on the destination.
+
+## How to Query
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='System'; Id=7045} -ErrorAction SilentlyContinue |
+  Where-Object { $_.Message -match 'PSEXESVC|psexec|\\ADMIN\$' } |
+  Select-Object TimeCreated, Message
+```
+
+```powershell
+Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\PSEXESVC" -ErrorAction SilentlyContinue
+Get-ChildItem C:\Windows -Filter "*.exe" | Where-Object { $_.Name -match 'psex|paex|remcom' } | Select-Object FullName, CreationTime
+```
+
+```cmd
+wevtutil qe Security /q:"*[System[(EventID=5140 or EventID=4624)]]" /f:text /c:50
+```
+
+## Related Event Logs
+
+- System Event ID 7045 (Service installed) and 7036 (Started)
+- Security Event ID 4624 Logon Type 3 and 4672
+- Security Event ID 5140 (Network share accessed) and 5145 (Detailed file share access)
+- Sysmon Event ID 1 (ProcessCreate) with services.exe parent and PSEXESVC.exe
+
+## Timestamps & Caveats
+
+- 5140 and 5145 need File Share auditing turned on, which is off by default on clients.
+- PsExec service names can be changed with the `-r` switch, so match on the shared binary path and parent rather than only on PSEXESVC.
+- The service and binary are usually removed on exit, so look in 7045, 7036, the USN journal, and Sysmon 11.
+
+## Lab Verification
+
+1. On WS-LAB01 as admin, copy `C:\Tools\PsExec.exe` and run `PsExec.exe \\WS-LAB01 -s cmd.exe /c echo lab > C:\Users\Public\psexec.txt`.
+2. Check System for Event 7045 with PSEXESVC and `C:\Windows\PSEXESVC.exe`.
+3. Check Security 4624 for Logon Type 3 and 4672, then remove the service and binary.
+
+## False Positives & Evasion
+
+- IT automation and some deployment tools use PsExec legitimately.
+- Remote management software also installs services on remote hosts.
+- Attackers rename the service, use Impacket smbexec, or use wmic and PowerShell remoting instead.

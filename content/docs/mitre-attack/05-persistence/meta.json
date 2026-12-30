@@ -1,0 +1,12 @@
+{
+  "title": "05 Persistence",
+  "pages": [
+    "index",
+    "registry-run-keys",
+    "scheduled-tasks",
+    "startup-folders",
+    "windows-services",
+    "wmi-event-subscriptions",
+    "ifeo-debugger"
+  ]
+}

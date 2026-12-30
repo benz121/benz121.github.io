@@ -1,0 +1,9 @@
+{
+  "title": "10 Lateral Movement",
+  "pages": [
+    "index",
+    "rdp-bitmap-cache-mru",
+    "psexec-smb-artifacts",
+    "winrm-artifacts"
+  ]
+}

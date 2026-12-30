@@ -1,0 +1,77 @@
+---
+title: "DNS Cache and Browser History"
+description: "Read Windows DNS client cache and browser history to spot host, network, and victim research."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0043 Reconnaissance"
+techniqueIds:
+  - T1590
+  - T1595
+tags:
+  - reconnaissance
+  - dns
+  - browser
+  - dfir
+updated: "2026-12-30"
+---
+
+Use DNS cache and browser history to see which domains and hosts a user or tool resolved from this Windows machine. This helps scope whether an attack started with active scanning (T1595) or network information gathering (T1590) from the host.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| DNS client cache | `ipconfig /displaydns (in memory)` |
+| DNS cache registry | `HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsCache` |
+| Chrome history | `%LOCALAPPDATA%\Google\Chrome\User Data\Default\History` |
+| Edge history | `%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\History` |
+| Firefox places | `%APPDATA%\Mozilla\Firefox\Profiles\<profile>\places.sqlite` |
+| Legacy IE typed URLs | `HKCU\Software\Microsoft\Internet Explorer\TypedURLs` |
+
+## What It Records
+
+- DNS cache entries: record name, type (A, AAAA, CNAME), IP address, and TTL.
+- Browser URL rows: URL, title, visit count, first and last visit time (WebKit/Chrome timestamps in microseconds since 1601).
+- IE TypedURLs values: URL strings under value names url1, url2, and so on.
+- Download and search terms that reveal the target being researched, such as internal domain names or `corp.local` subdomains.
+
+## How to Query
+
+```powershell
+ipconfig /displaydns | Select-String -Pattern "Record Name|A \(Host\)|CNAME" | Out-File .\dns-cache.txt
+```
+
+```sql
+sqlite3 "%LOCALAPPDATA%\Google\Chrome\User Data\Default\History" "SELECT url, title, visit_count, datetime(last_visit_time/1000000-11644473600,'unixepoch') AS last_visit FROM urls ORDER BY last_visit_time DESC LIMIT 50;"
+```
+
+```powershell
+reg query "HKCU\Software\Microsoft\Internet Explorer\TypedURLs"
+```
+
+## Related Event Logs
+
+- Sysmon Event ID 22 (DnsQuery) in Microsoft-Windows-Sysmon/Operational
+- Sysmon Event ID 3 (NetworkConnect)
+- DNS Server debug log on DC01.corp.local if the host resolves through AD DNS
+- Proxy or firewall URL logs for egress correlation
+
+## Timestamps & Caveats
+
+- The DNS cache is cleared on reboot, service restart, or `ipconfig /flushdns`, so grab it before any of those happen.
+- Browser history is per profile. Check Default plus every Profile 1, Profile 2 folder, and check other browser families present on disk.
+- Chrome timestamps are microseconds since 1601-01-01; convert before comparing with Event Log times.
+- Browser history shows the URL was requested, not that the page loaded. Pair it with cache files or a download row.
+
+## Lab Verification
+
+1. On WS-LAB01 as alice, open `https://example.org/lab-recon-test` in Chrome.
+2. Run `ipconfig /displaydns | findstr example.org` and confirm the record is listed.
+3. Open the History database with sqlite3 and confirm the URL row and visit time match the local clock.
+
+## False Positives & Evasion
+
+- Normal browsing, software update checks, and telemetry endpoints generate most entries.
+- Tools such as nltest, ping, and Resolve-DnsName used by admins leave the same DNS cache entries.
+- Attackers using their own DNS over HTTPS client or an encrypted tunnel bypass the Windows cache and browser tables entirely.

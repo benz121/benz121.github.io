@@ -1,0 +1,72 @@
+---
+title: "UserAssist"
+description: "Decode UserAssist to see which programs a user launched through Explorer, with run counts."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0002 Execution"
+techniqueIds:
+  - T1204.002
+tags:
+  - execution
+  - userassist
+  - registry
+  - dfir
+updated: "2026-12-30"
+---
+
+Decode UserAssist to list programs a user launched from Explorer or the Start menu, including run count and last run time, to support user execution cases such as a clicked LNK or document.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Registry key | `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{GUID}\Count` |
+| Hive | `C:\Users\alice\NTUSER.DAT` |
+| GUID mapping | `CEBFF5CD is executables, F4E57C4B is shortcuts in Explorer` |
+
+## What It Records
+
+- Value name, ROT13 encoded, which is the path or GUID of the launched object.
+- Run count and last run time.
+- Focus time and idle time totals from the same structure.
+- Entries under the two known GUIDs, executable launches versus Explorer shortcuts.
+
+## How to Query
+
+```powershell
+RECmd.exe -d C:\Cases\WS-LAB01\NTUSER.DAT --bn C:\Tools\RECmd\Batch\UserAssist.reb --csv C:\Cases --csvf userassist.csv
+```
+
+```powershell
+reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist" /s
+```
+
+```powershell
+Import-Csv C:\Cases\userassist.csv | Select-Object ValueName, Count, LastUsedTime | Sort-Object LastUsedTime -Descending | Select-Object -First 25
+```
+
+## Related Event Logs
+
+- Security Event ID 4688 (Process Creation)
+- Sysmon Event ID 1 (ProcessCreate) with explorer.exe as parent
+- Microsoft-Windows-Shell-Core/Operational Event ID 9707 and 9708
+
+## Timestamps & Caveats
+
+- UserAssist is per user. Parse every NTUSER.DAT on the host, not just alice's.
+- Timestamps are stored in UTC and decode correctly only with the right structure version.
+- There is no command line, only the launched program or shortcut path.
+- Running a binary from a script or service does not create a UserAssist entry.
+
+## Lab Verification
+
+1. On WS-LAB01 as alice, double-click `C:\Windows\System32\notepad.exe` from Explorer.
+2. Run the RECmd UserAssist batch on a copy of NTUSER.DAT.
+3. Confirm notepad.exe appears with a recent LastUsedTime and Count of at least 1.
+
+## False Positives & Evasion
+
+- Browsers, Office, and file managers show up constantly as normal user activity.
+- Shortcut launches under the shortcut GUID are normal desktop use.
+- Attackers execute payloads from a service, scheduled task, or via command line, which leaves no UserAssist entry.

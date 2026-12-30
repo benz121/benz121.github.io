@@ -1,0 +1,28 @@
+---
+title: "12 Command and Control"
+description: "Windows artifacts for DNS and proxy configuration used by command and control mapped to TA0011."
+os:
+  - windows
+category: mitre-attack
+tags:
+  - mitre-attack
+  - command-and-control
+  - dfir
+updated: "2026-12-30"
+---
+
+Command and Control (TA0011) leaves traces in DNS lookups, network connection records, and proxy settings. These Windows artifacts help identify the C2 domains, IPs, and the configuration the attacker modified to reach them.
+A one-hour DNS cache is short. Capture it early and pair it with proxy logs and Sysmon Event 22 or Event 3 for a reliable picture.
+
+## Artifact Pages
+
+| Page | What it covers |
+| --- | --- |
+| [dns-client-cache-network](dns-client-cache-network) | DNS cache, netstat/shared access, and lookup history for T1071.004. |
+| [proxy-wininet-artifacts](proxy-wininet-artifacts) | WinINET and WinHTTP proxy settings, PAC files, and .NET proxy config for T1090. |
+
+## Triage Order
+
+1. Dump the DNS cache and resolve against Sysmon Event 22.
+2. List outbound connections and map to the owning process and user.
+3. Check WinINET, WinHTTP, and .NET proxy settings for unexpected PAC files or proxy hosts.

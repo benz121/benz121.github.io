@@ -1,0 +1,75 @@
+---
+title: "Event Log Clearing"
+description: "Detect cleared Windows event logs through Event IDs 1102 and 104 and log file gaps."
+os:
+  - windows
+category: mitre-attack
+tactic: "TA0005 Defense Evasion"
+techniqueIds:
+  - T1070.001
+tags:
+  - defense-evasion
+  - event-logs
+  - log-clearing
+  - dfir
+updated: "2026-12-30"
+---
+
+Detect that a Windows event log was cleared and narrow the time window. Clearing is T1070.001, and it usually appears as Event ID 1102 in Security or 104 in System, unless the attacker also stopped the EventLog service.
+
+## Artifact Paths
+
+| Artifact | Path or key |
+| --- | --- |
+| Security log | `C:\Windows\System32\winevt\Logs\Security.evtx` |
+| System log | `C:\Windows\System32\winevt\Logs\System.evtx` |
+| Audit log clear event | `Security Event ID 1102 and System Event ID 104` |
+| Log service stop | `System Event ID 6006, and 7036 for EventLog service changes` |
+
+## What It Records
+
+- Event 1102: the account that cleared the Security log and the time.
+- Event 104: the channel cleared, the user, and the clear time.
+- First event present in each log after the clear, which sets the earliest visible activity.
+- Log file gaps: missing record numbers between events, or a jump in EventRecordID.
+
+## How to Query
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='Security'; Id=1102} -ErrorAction SilentlyContinue | Select-Object TimeCreated, Id, Message
+Get-WinEvent -FilterHashtable @{LogName='System'; Id=104} -ErrorAction SilentlyContinue | Select-Object TimeCreated, Id, Message
+```
+
+```cmd
+wevtutil qe Security /q:"*[System[(EventID=1102)]]" /f:text /c:10
+```
+
+```powershell
+EvtxECmd.exe -d C:\Cases\WS-LAB01\Logs --csv C:\Cases --csvf all-logs.csv
+```
+
+## Related Event Logs
+
+- Security Event ID 1102 (The audit log was cleared)
+- System Event ID 104 (The System log file was cleared)
+- System Event ID 6006 (Event log service stopped) and 7036 (service state change)
+- Security Event ID 1100 (Event logging service shut down)
+
+## Timestamps & Caveats
+
+- Attackers can clear individual logs with wevtutil, which produces 104 or 1102, or delete the .evtx files directly, which leaves no event at all.
+- If the Security log was cleared, the 1102 event itself may be the only record and can be overwritten by later activity if the log is small.
+- Volatile logs not written to disk (some ETW channels) disappear without a trace.
+- A cleared log does not tell you what was removed. Check other sources such as Sysmon, firewall, and EDR.
+
+## Lab Verification
+
+1. On WS-LAB01 as admin in a lab VM, run `wevtutil cl Security`.
+2. Query Security for Event ID 1102 and confirm the time, clearing user, and log name.
+3. Confirm the oldest remaining event in the log starts after the clear time.
+
+## False Positives & Evasion
+
+- Admins and monitoring agents sometimes clear logs during maintenance or after archiving.
+- Windows setup and log rotation can resize or replace logs without an attacker.
+- Attackers use `wevtutil sl <channel> /e:false` or stop the EventLog service to avoid the clearing event, so check for service stops.
