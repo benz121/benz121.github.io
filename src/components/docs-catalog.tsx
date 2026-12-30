@@ -2,8 +2,8 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { BookOpen, Filter, RotateCcw, Search, Shield } from "lucide-react";
-import { OS_LABELS, OS_TAGS, type OsTag } from "@/lib/constants";
+import { BookOpen, RotateCcw, Shield, X } from "lucide-react";
+import { OS_LABELS, type OsTag } from "@/lib/constants";
 import { OsBadge } from "@/components/article-meta";
 
 export interface DocCatalogItem {
@@ -26,7 +26,6 @@ export function DocsCatalog({ items }: DocsCatalogProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [selectedOs, setSelectedOs] = useState<string>("all");
   const [selectedTactic, setSelectedTactic] = useState<string>("all");
-  const [query, setQuery] = useState<string>("");
 
   const tactics = useMemo(() => {
     const set = new Set<string>();
@@ -36,144 +35,123 @@ export function DocsCatalog({ items }: DocsCatalogProps) {
     return [...set].sort((a, b) => a.localeCompare(b));
   }, [items]);
 
+  const availableOs = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of items) {
+      for (const os of item.os) set.add(os);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [items]);
+
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
     return items.filter((item) => {
       if (selectedCategory !== "all" && item.category !== selectedCategory) return false;
       if (selectedOs !== "all" && !item.os.includes(selectedOs)) return false;
       if (selectedTactic !== "all" && item.tactic !== selectedTactic) return false;
-      if (q) {
-        const hay = [
-          item.title,
-          item.description,
-          item.tactic ?? "",
-          item.channel ?? "",
-          ...(item.techniqueIds ?? []),
-          ...item.tags,
-          ...item.os,
-        ]
-          .join(" ")
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
       return true;
     });
-  }, [items, selectedCategory, selectedOs, selectedTactic, query]);
+  }, [items, selectedCategory, selectedOs, selectedTactic]);
 
   const hasFilters =
-    selectedCategory !== "all" ||
-    selectedOs !== "all" ||
-    selectedTactic !== "all" ||
-    query.trim().length > 0;
+    selectedCategory !== "all" || selectedOs !== "all" || selectedTactic !== "all";
 
   function reset() {
     setSelectedCategory("all");
     setSelectedOs("all");
     setSelectedTactic("all");
-    setQuery("");
   }
 
   return (
-    <div className="not-prose mt-6 space-y-4">
-      <div className="space-y-3 rounded-xl border border-fd-border bg-fd-card/60 p-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-fd-muted-foreground" />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter artifacts, Event IDs, channels, or technique IDs..."
-              aria-label="Filter docs catalog"
-              className="w-full rounded-lg border border-fd-border bg-fd-background py-2 pl-9 pr-3 text-sm text-fd-foreground placeholder:text-fd-muted-foreground focus:border-fd-primary focus:outline-none"
-            />
-          </div>
+    <div className="not-prose mt-8 space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+          <select
+            value={selectedCategory}
+            onChange={(e) => setSelectedCategory(e.target.value)}
+            aria-label="Filter by docs section"
+            className="h-9 rounded-lg border border-fd-border bg-fd-card px-2.5 text-xs font-medium text-fd-foreground focus:border-fd-primary focus:outline-none sm:text-sm"
+          >
+            <option value="all">All sections</option>
+            <option value="event-logs">Event Logs</option>
+            <option value="mitre-attack">MITRE ATT&CK</option>
+          </select>
 
           <select
             value={selectedTactic}
             onChange={(e) => setSelectedTactic(e.target.value)}
             aria-label="Filter by MITRE tactic"
-            className="w-full rounded-lg border border-fd-border bg-fd-background px-3 py-2 text-sm text-fd-foreground focus:outline-none sm:w-auto"
+            className="h-9 rounded-lg border border-fd-border bg-fd-card px-2.5 text-xs font-medium text-fd-foreground focus:border-fd-primary focus:outline-none sm:text-sm"
           >
-            <option value="all">All MITRE Tactics</option>
+            <option value="all">All tactics</option>
             {tactics.map((t) => (
               <option key={t} value={t}>
                 {t}
               </option>
             ))}
           </select>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-fd-muted-foreground">
-            <Filter className="h-3 w-3" />
-            Section
-          </span>
-          {[
-            { key: "all", label: "All" },
-            { key: "event-logs", label: "Event Logs" },
-            { key: "mitre-attack", label: "MITRE Artifacts" },
-          ].map((opt) => (
-            <button
-              key={opt.key}
-              type="button"
-              onClick={() => setSelectedCategory(opt.key)}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                selectedCategory === opt.key
-                  ? "bg-fd-primary text-fd-primary-foreground"
-                  : "border border-fd-border bg-fd-background text-fd-foreground hover:bg-fd-accent"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-
-          <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-fd-muted-foreground">
-            OS
-          </span>
-          <button
-            type="button"
-            onClick={() => setSelectedOs("all")}
-            className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-              selectedOs === "all"
-                ? "bg-fd-foreground text-fd-background"
-                : "border border-fd-border bg-fd-background text-fd-foreground hover:bg-fd-accent"
-            }`}
+          <select
+            value={selectedOs}
+            onChange={(e) => setSelectedOs(e.target.value)}
+            aria-label="Filter by operating system"
+            className="col-span-2 h-9 rounded-lg border border-fd-border bg-fd-card px-2.5 text-xs font-medium text-fd-foreground focus:border-fd-primary focus:outline-none sm:col-span-1 sm:text-sm"
           >
-            All
-          </button>
-          {OS_TAGS.map((osKey: OsTag) => (
-            <button
-              key={osKey}
-              type="button"
-              onClick={() => setSelectedOs(selectedOs === osKey ? "all" : osKey)}
-              className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                selectedOs === osKey
-                  ? "bg-fd-foreground text-fd-background"
-                  : "border border-fd-border bg-fd-background text-fd-foreground hover:bg-fd-accent"
-              }`}
-            >
-              {OS_LABELS[osKey]}
-            </button>
-          ))}
+            <option value="all">All OS</option>
+            {availableOs.map((osKey) => (
+              <option key={osKey} value={osKey}>
+                {OS_LABELS[osKey as OsTag] ?? osKey}
+              </option>
+            ))}
+          </select>
         </div>
+
+        <span className="text-xs text-fd-muted-foreground sm:shrink-0">
+          {filtered.length} {filtered.length === 1 ? "guide" : "guides"}
+        </span>
       </div>
 
-      <div className="flex items-center justify-between text-xs text-fd-muted-foreground">
-        <span>
-          Showing <strong className="text-fd-foreground">{filtered.length}</strong> of {items.length} guides
-        </span>
-        {hasFilters && (
+      {hasFilters && (
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedCategory !== "all" && (
+            <button
+              type="button"
+              onClick={() => setSelectedCategory("all")}
+              className="inline-flex items-center gap-1 rounded-full border border-fd-border bg-fd-secondary px-2.5 py-0.5 text-xs font-medium text-fd-foreground hover:bg-fd-accent"
+            >
+              {selectedCategory === "event-logs" ? "Event Logs" : "MITRE ATT&CK"}
+              <X className="h-3 w-3" />
+            </button>
+          )}
+          {selectedTactic !== "all" && (
+            <button
+              type="button"
+              onClick={() => setSelectedTactic("all")}
+              className="inline-flex items-center gap-1 rounded-full border border-fd-border bg-fd-secondary px-2.5 py-0.5 text-xs font-medium text-fd-foreground hover:bg-fd-accent"
+            >
+              {selectedTactic}
+              <X className="h-3 w-3" />
+            </button>
+          )}
+          {selectedOs !== "all" && (
+            <button
+              type="button"
+              onClick={() => setSelectedOs("all")}
+              className="inline-flex items-center gap-1 rounded-full border border-fd-border bg-fd-secondary px-2.5 py-0.5 text-xs font-medium text-fd-foreground hover:bg-fd-accent"
+            >
+              {OS_LABELS[selectedOs as OsTag] ?? selectedOs}
+              <X className="h-3 w-3" />
+            </button>
+          )}
           <button
             type="button"
             onClick={reset}
-            className="inline-flex items-center gap-1 rounded-md border border-fd-border px-2.5 py-1 text-xs font-medium text-fd-foreground hover:bg-fd-accent"
+            className="inline-flex items-center gap-1 text-xs font-medium text-fd-muted-foreground hover:text-fd-foreground"
           >
             <RotateCcw className="h-3 w-3" />
-            Reset
+            Clear all
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2">
         {filtered.map((item) => (
